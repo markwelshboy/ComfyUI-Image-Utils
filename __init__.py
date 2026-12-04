@@ -728,11 +728,14 @@ NODE_DISPLAY_NAME_MAPPINGS = {
 # Optional LoneCat-compatible MR nodes. Upstream classes are resolved after
 # ComfyUI finishes loading its custom-node registry, never at import time.
 from .mr_lazy_lc import MRLazySmartDetailerPipe, MRLazyCharacterDetailerPipe
+from .mr_sidecar_lora import MRSidecarLoRAStack, MRLazyLoRALoader
 from .mr_diagnostics import MRInlineVRAMClear, MRConditionalPreviewSink
 from .mr_pipe_image_replace import MRPipeImageReplaceProtect
 from .mr_protection_restore import MRLoadProtectionIntoPipe
 
 NODE_CLASS_MAPPINGS.update({
+    "ImageUtilsMRSidecarLoRAStack": MRSidecarLoRAStack,
+    "ImageUtilsMRLazyLoRALoader": MRLazyLoRALoader,
     "ImageUtilsMRLazySmartDetailerPipe": MRLazySmartDetailerPipe,
     "ImageUtilsMRLazyCharacterDetailerPipe": MRLazyCharacterDetailerPipe,
     "ImageUtilsMRInlineVRAMClear": MRInlineVRAMClear,
@@ -741,6 +744,8 @@ NODE_CLASS_MAPPINGS.update({
     "ImageUtilsMRLoadProtectionIntoPipe": MRLoadProtectionIntoPipe,
 })
 NODE_DISPLAY_NAME_MAPPINGS.update({
+    "ImageUtilsMRSidecarLoRAStack": "MR Sidecar LoRA Stack",
+    "ImageUtilsMRLazyLoRALoader": "MR Lazy LoRA Loader",
     "ImageUtilsMRLazySmartDetailerPipe": "MR Lazy Smart Detailer (pipe)",
     "ImageUtilsMRLazyCharacterDetailerPipe": "MR Lazy Character Detailer (pipe)",
     "ImageUtilsMRInlineVRAMClear": "MR VRAM Cache Clear (Inline)",

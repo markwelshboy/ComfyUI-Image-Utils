@@ -961,3 +961,44 @@ frontend still require verification on your ComfyUI instance.
 If an MR detailer still runs on a bypassed image, look for extra output roots
 connected to that branch, including LC Preview Mask and older VRAM-clear
 nodes.
+
+
+## Standalone sidecar-driven detailer LoRAs
+
+Use **MR Sidecar LoRA Stack** and **MR Lazy LoRA Loader** (Image Utils / MR Lazy Detailers).
+Connect the Sequential Image Loader's file_path to Image Utils · Image Sidecar Loader,
+then connect its json output to MR Sidecar LoRA Stack. Set stage to the exact
+sidecar controls key, e.g. face_detailer, eye_detailer, hand_detailer, or a custom stage.
+Connect lora_rows to MR Lazy LoRA Loader, and connect the intended base MODEL
+and optional CLIP. Use the returned MODEL/CLIP in that stage's pipe or detailer.
+
+The sidecar contract is controls.<stage>.lora_rows: an ordered JSON array of
+objects with on (boolean), lora (relative filename), and strength (number).
+Missing uses fallback_rows (default []), or set missing_policy to error to
+verify exported images contain the expected override. Explicit [] is a valid
+override and applies no LoRAs. Disabled and zero-strength rows are skipped.
+The resolver's summary and using_override outputs can be inspected without
+loading any models.
+
+Click **Fallback LoRAs** on the resolver to open a model-selector dialog. It reads
+ComfyUI's live LoRA catalogue, supports enabled toggles, strengths, row addition,
+removal and ordering, and saves to the existing fallback_rows widget. No manual
+JSON editing is needed; Copy stack JSON is available for comparison. Set
+missing_policy to **force fallback** to ignore connected sidecar overrides, or
+disconnect the optional sidecar_json socket to work with defaults alone. Set it
+to **error** to require an exported sidecar override. For an A/B test, keep the
+same input image, seed, prompt, model and all detailer controls constant and
+compare the resolved lora_rows output in both modes before comparing the images. The loader uses native ComfyUI model patching; both model
+and connected CLIP receive the same strength. If CLIP is omitted, only MODEL
+is patched. Start each stage from its intended base model, not the previous
+stage's patched model unless accumulation is intentional.
+
+Both nodes are non-output nodes. For lazy execution keep the loader, pipe
+construction and detailer exclusively on the processed branch of your lazy
+switch; an independent consumer of the patched model can force execution.
+The loader logs actual execution and enabled rows with debug enabled.
+A cached result may produce no new execution log. For testing a bypass, use
+an uncached image/stack and verify the stage loader is not executed; then
+enable the stage and vary a strength. ComfyUI owns execution caching; this
+implementation does not introduce a separate model or LoRA weight cache.
+No LC loader title convention or Image Playground API injection is required.
