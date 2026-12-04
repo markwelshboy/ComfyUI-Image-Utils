@@ -58,21 +58,23 @@ class MRSidecarLoRAStack:
     OUTPUT_NODE = False
     RETURN_TYPES = ("STRING", "BOOLEAN", "STRING")
     RETURN_NAMES = ("lora_rows", "using_override", "summary")
-    DESCRIPTION = "Extract controls.<stage>.lora_rows. Missing uses fallback; an empty array explicitly applies no LoRAs."
+    DESCRIPTION = "Edit the fallback LoRAs in the selector. Use sidecar values when present, require a sidecar override, or force the fallback for A/B testing. Empty sidecar array explicitly applies no LoRAs."
 
     @classmethod
     def INPUT_TYPES(cls):
         return {"required": {
-            "sidecar_json": ("STRING", {"forceInput": True}),
             "stage": ("STRING", {"default": "face_detailer"}),
             "fallback_rows": ("STRING", {"default": "[]", "multiline": True}),
-            "missing_policy": (["use fallback", "error"],),
-        }}
+            "missing_policy": (["use fallback", "error", "force fallback"],),
+        }, "optional": {"sidecar_json": ("STRING", {"forceInput": True})}}
 
-    def resolve(self, sidecar_json, stage, fallback_rows="[]", missing_policy="use fallback"):
+    def resolve(self, sidecar_json=None, stage="face_detailer", fallback_rows="[]", missing_policy="use fallback"):
         if not isinstance(stage, str) or not STAGE.fullmatch(stage):
             raise ValueError("Enter a lowercase detailer stage, e.g. face_detailer.")
-        doc = validate_document(load_document(sidecar_json))
+        if missing_policy not in ("use fallback", "error", "force fallback"):
+            raise ValueError("Unknown LoRA stack selection mode.")
+        forced = missing_policy == "force fallback"
+        doc = {} if forced or sidecar_json is None else validate_document(load_document(sidecar_json))
         controls = doc.get("controls", {})
         if stage in controls and not isinstance(controls[stage], dict):
             raise ValueError("Sidecar controls." + stage + " must be an object.")
@@ -85,7 +87,7 @@ class MRSidecarLoRAStack:
             raise ValueError("Sidecar controls." + stage + ".lora_rows must be an array.")
         rows, encoded = canonical_rows(raw)
         active = [r for r in rows if r["on"] and r["strength"] != 0]
-        summary = stage + (" | sidecar override" if present else " | fallback")
+        summary = stage + (" | sidecar override" if present else " | forced fallback" if forced else " | fallback")
         summary += "\n" + ("\n".join(f'{r["lora"]}: {r["strength"]:g}' for r in active)
                             if active else "No active LoRAs")
         return encoded, present, summary
