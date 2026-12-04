@@ -39,6 +39,26 @@ class SidecarLoRATests(unittest.TestCase):
         self.assertFalse(resolver.OUTPUT_NODE)
         self.assertFalse(pack.MRLazyLoRALoader.OUTPUT_NODE)
 
+    def test_manual_fallback_and_sidecar_have_identical_rows(self):
+        resolver = pack.MRSidecarLoRAStack()
+        fallback = json.dumps([row("face.safetensors", 0.65), row("off.safetensors", 0.3, False)])
+        doc = {"controls": {"face_detailer": {"lora_rows": json.loads(fallback)}}}
+        manual = resolver.resolve(stage="face_detailer", fallback_rows=fallback)
+        sidecar = resolver.resolve(doc, "face_detailer", fallback)
+        forced = resolver.resolve(doc, "face_detailer", fallback, "force fallback")
+        self.assertEqual(manual[0], sidecar[0])
+        self.assertEqual(forced[0], sidecar[0])
+        self.assertFalse(manual[1])
+        self.assertTrue(sidecar[1])
+        self.assertFalse(forced[1])
+        self.assertIn("forced fallback", forced[2])
+        changed = resolver.resolve({"controls": {"face_detailer": {"lora_rows": []}}},
+                                   "face_detailer", fallback, "force fallback")
+        self.assertEqual(changed[0], manual[0])
+        self.assertEqual(resolver.resolve("not JSON", "face_detailer", fallback,
+                                         "force fallback")[0], manual[0])
+        self.assertIn("sidecar_json", resolver.INPUT_TYPES()["optional"])
+
     def test_invalid_and_canonical_stack(self):
         resolver = pack.MRSidecarLoRAStack()
         for invalid in (None, "[]", [row("../bad.safetensors")],
