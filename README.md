@@ -978,7 +978,17 @@ Missing uses fallback_rows (default []), or set missing_policy to error to
 verify exported images contain the expected override. Explicit [] is a valid
 override and applies no LoRAs. Disabled and zero-strength rows are skipped.
 The resolver's summary and using_override outputs can be inspected without
-loading any models. The loader uses native ComfyUI model patching; both model
+loading any models.
+
+Click **Fallback LoRAs** on the resolver to open a model-selector dialog. It reads
+ComfyUI's live LoRA catalogue, supports enabled toggles, strengths, row addition,
+removal and ordering, and saves to the existing fallback_rows widget. No manual
+JSON editing is needed; Copy stack JSON is available for comparison. Set
+missing_policy to **force fallback** to ignore connected sidecar overrides, or
+disconnect the optional sidecar_json socket to work with defaults alone. Set it
+to **error** to require an exported sidecar override. For an A/B test, keep the
+same input image, seed, prompt, model and all detailer controls constant and
+compare the resolved lora_rows output in both modes before comparing the images. The loader uses native ComfyUI model patching; both model
 and connected CLIP receive the same strength. If CLIP is omitted, only MODEL
 is patched. Start each stage from its intended base model, not the previous
 stage's patched model unless accumulation is intentional.
