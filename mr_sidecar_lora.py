@@ -90,7 +90,8 @@ class MRSidecarLoRAStack:
         summary = stage + (" | sidecar override" if present else " | forced fallback" if forced else " | fallback")
         summary += "\n" + ("\n".join(f'{r["lora"]}: {r["strength"]:g}' for r in active)
                             if active else "No active LoRAs")
-        return encoded, present, summary
+        return {"ui": {"mr_lora_resolved": [{"stage": stage, "source": "sidecar" if present else "forced fallback" if forced else "fallback", "rows": active}]},
+                "result": (encoded, present, summary)}
 
 
 class MRLazyLoRALoader:
