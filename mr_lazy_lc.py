@@ -7,6 +7,7 @@ rather than at module import time, so custom-node load order is irrelevant.
 from __future__ import annotations
 
 from .mr_detailer_info import run_with_info
+from .mr_adaptive_config import policy
 
 EXPECTED_RETURNS = ("LC_PIPE", "IMAGE", "MASK")
 
@@ -65,7 +66,9 @@ class _MRLazyLCPipeAdapter:
         # A minimal schema on missing dependency allows other Image Utils nodes
         # to keep loading; run() then emits an actionable error.
         try:
-            return _upstream(cls.ORIGINAL_NODE).INPUT_TYPES()
+            schema = _upstream(cls.ORIGINAL_NODE).INPUT_TYPES()
+            return {**schema, "optional": {**schema.get("optional", {}),
+                "adaptive_config": ("STRING", {"forceInput": True, "tooltip": "Optional MR Adaptive Configuration; unconnected preserves original LC fixed behavior."})}}
         except RuntimeError:
             return {"required": {"pipe": ("LC_PIPE",)}, "optional": {"image": ("IMAGE",)}}
 
@@ -80,7 +83,8 @@ class _MRLazyLCPipeAdapter:
         if getattr(self, "_upstream_class", None) is not upstream:
             self._upstream_instance = upstream()
             self._upstream_class = upstream
-        response, info = run_with_info(self._upstream_instance, kwargs)
+        raw = kwargs.pop("adaptive_config", None)
+        response, info = run_with_info(self._upstream_instance, kwargs, policy(raw) if raw is not None else None)
         if isinstance(response, dict):
             response = {**response, "result": tuple(response["result"]) + (info,)}
         else:
