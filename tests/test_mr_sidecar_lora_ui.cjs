@@ -18,23 +18,28 @@ assert.equal(ctx.validateRows('[]').length, 0);
   class Resolver {
     constructor(){
       this.widgets=[{name:'fallback_rows',value:JSON.stringify(normalized),type:'customtext'}];
-      this.inputs=[];
+      this.inputs=[{name:"fallback_rows",link:null},{name:"sidecar_json",link:42}];
     }
     addWidget(type,name,value,callback,options){
       const w={type,name,value,callback,options};this.widgets.push(w);return w;
     }
+    removeInput(i){this.inputs.splice(i,1);}
     setDirtyCanvas(){}
   }
   await extension.beforeRegisterNodeDef(Resolver,{name:'ImageUtilsMRSidecarLoRAStack'});
   const node=new Resolver();
   node.onNodeCreated();
   assert.equal(node.widgets.length,2);
+  assert.deepEqual(node.inputs,[{name:"sidecar_json",link:42}]);
+  assert.equal(node.widgets[0].options.widgetOnly,true);
   assert.equal(node.widgets[0].value,JSON.stringify(normalized));
   assert.equal(node.widgets[0].hidden,true);
   assert.equal(node.widgets[1].serialize,false);
   assert.match(node.widgets[1].name,/1 active/);
   node.widgets[0].value='[]';
+  node.inputs.push({name:'fallback_rows',link:99});
   node.onConfigure({});
+  assert.deepEqual(node.inputs,[{name:'sidecar_json',link:42}]);
   assert.match(node.widgets[1].name,/0 active/);
   console.log('Fallback LoRA selector validation and widget preservation passed.');
 })().catch(e=>{console.error(e);process.exitCode=1;});
