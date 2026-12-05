@@ -126,13 +126,18 @@ def instrumented_method(instance, report):
     Smart calls _run directly; Character calls I._run on its lc_inpaint module.
     Neither LC's module nor another instance is ever modified.
     """
+    run_names = getattr(getattr(instance.run, "__func__", None), "__code__", None)
+    if run_names is None:
+        return None
     for name in ("_smart", "_one"):
+        if name not in run_names.co_names:
+            continue
         method = getattr(instance, name, None)
         if not isinstance(method, types.MethodType):
             continue
         function = method.__func__
         g = function.__globals__
-        if name == "_smart" and "_run" in function.__code__.co_names:
+        if name == "_smart" and "_run" in function.__code__.co_names and callable(g.get("_run")):
             lc = types.SimpleNamespace(**g)
             overrides = {"_run": _instrument_run(lc, lc._run, report)}
         elif name == "_one" and "I" in function.__code__.co_names and "_run" in function.__code__.co_names:
@@ -157,7 +162,11 @@ def run_with_info(instance, kwargs):
     report = {"schema": 1, "state": "executed", "detailer": type(instance).__name__,
               "detection_prompt": str(kwargs.get("prompt", "")), "frames": [], "warnings": [],
               "regions_processed": None}
-    instrumented = instrumented_method(instance, report)
+    try:
+        instrumented = instrumented_method(instance, report)
+    except Exception as exc:
+        instrumented = None
+        report["warnings"].append("Could not attach geometry instrumentation: " + str(exc))
     if instrumented is None:
         report["warnings"].append("LC geometry hooks unavailable for this installed version; original detailer used.")
     else:
