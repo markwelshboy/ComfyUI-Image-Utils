@@ -1025,3 +1025,59 @@ region, so a merged region can contain multiple original detections. For an
 unsupported LC implementation the detailer runs unchanged and reports
 geometry unavailable. Adaptive geometry and learned upscaling are not enabled
 by this diagnostic change.
+
+
+### MR Adaptive Configuration (experimental)
+
+Connect the `adaptive_config` STRING output to either MR Lazy Detailer.
+The resolver accepts `sidecar_json` and a stage name such as
+`face_detailer`, `eye_detailer`, or `hand_detailer`. Auto mode overlays
+stage controls on the local fallback JSON; force fallback ignores the
+sidecar; local overrides additionally applies the sparse overrides JSON.
+The `source_summary` output contains the value and provenance of each field.
+
+Example fallback JSON (experimental, not calibrated defaults):
+
+```json
+{
+  "geometry_mode": "adaptive",
+  "target_occupancy": 0.65,
+  "reference_size": 256,
+  "grow_exponent": 0.5,
+  "feather_exponent": 0.5,
+  "min_padding": 0,
+  "max_padding": 128,
+  "upscale_mode": "adaptive",
+  "upscale_factor": 3.0,
+  "min_upscale_factor": 1.0,
+  "max_upscale_factor": 4.0,
+  "upscale_exponent": 0.25,
+  "min_resolution": 512,
+  "max_resolution": 2048,
+  "min_feature_size": 32,
+  "small_region_policy": "skip"
+}
+```
+
+The same keys are exported flat in `controls.<stage>` by Image Playground.
+Native feature size is the square root of its bounding-box area. In adaptive
+geometry, the grow and feather widget values are references at reference_size,
+unless the policy explicitly supplies grow or feather. LC's grown-mask and
+repaint margins are budgeted before adaptive padding. Merged support regions
+are recomputed as a group; boundary clipping and mandatory support may prevent
+the occupancy target from being reached.
+
+Relative upscale uses a constant factor; adaptive upscale applies the size
+ratio to the configured exponent. Both are bounded by max_upscale_factor and
+max_resolution (square root of diffusion area). Fixed upscale with adaptive
+geometry also respects these caps. Dimensions are snapped down to LC's
+alignment. Skip policy leaves tiny or under-resolution regions unchanged and
+does not add them to the protection mask; diffusion policy waives the minimum
+size/resolution checks but never the maximum caps. No learned upscaler yet.
+
+Unconnected config, or both modes fixed, retains the original LC path.
+Adaptive mode requires compatible LC internals; incompatible versions fail
+explicitly rather than silently changing the requested policy. The Info output
+contains the resolved policy, actual crop, effective grow/feather/padding and
+per-region processing or skip reason. The original redraw kernel still
+handles Lanczos, diffusion, tone match and compositing.
