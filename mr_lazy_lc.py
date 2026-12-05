@@ -6,6 +6,8 @@ rather than at module import time, so custom-node load order is irrelevant.
 """
 from __future__ import annotations
 
+from .mr_detailer_info import run_with_info
+
 EXPECTED_RETURNS = ("LC_PIPE", "IMAGE", "MASK")
 
 
@@ -49,8 +51,8 @@ class _MRLazyLCPipeAdapter:
     OUTPUT_NODE = False
     CATEGORY = "Image Utils / MR Lazy Detailers"
     FUNCTION = "run"
-    RETURN_TYPES = EXPECTED_RETURNS
-    RETURN_NAMES = ("pipe", "image", "mask")
+    RETURN_TYPES = EXPECTED_RETURNS + ("STRING",)
+    RETURN_NAMES = ("pipe", "image", "mask", "info")
     DESCRIPTION = (
         "Lazy-schedulable LoneCat pipe detailer. Connect its pipe output to "
         "KJ Lazy Switch (on_false), and the incoming pipe to on_true. "
@@ -78,7 +80,11 @@ class _MRLazyLCPipeAdapter:
         if getattr(self, "_upstream_class", None) is not upstream:
             self._upstream_instance = upstream()
             self._upstream_class = upstream
-        response = self._upstream_instance.run(**kwargs)
+        response, info = run_with_info(self._upstream_instance, kwargs)
+        if isinstance(response, dict):
+            response = {**response, "result": tuple(response["result"]) + (info,)}
+        else:
+            response = tuple(response) + (info,)
         # LoneCat's custom frontend understands lc_inpaint. Standard ComfyUI
         # IMAGE preview handling expects images; provide both keys so the MR
         # node still shows a result with only the stock frontend installed.
