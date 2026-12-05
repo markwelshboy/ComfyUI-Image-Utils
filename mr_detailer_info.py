@@ -213,7 +213,7 @@ def format_info(data):
     lines.append("Regions processed: " + str(data.get("regions_processed")))
     if data.get("policy"):
         p = data["policy"]
-        lines.append(f"Geometry: {p[\'geometry_mode\']} · Upscale: {p[\'upscale_mode\']}")
+        lines.append(f"Geometry: {p['geometry_mode']} · Upscale: {p['upscale_mode']}")
     if data.get("note"):
         lines.append(data["note"])
     for warning in data.get("warnings", []):
