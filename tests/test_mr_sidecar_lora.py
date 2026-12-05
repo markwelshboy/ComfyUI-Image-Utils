@@ -26,14 +26,16 @@ class SidecarLoRATests(unittest.TestCase):
         doc = {"controls": {"face_detailer": {"lora_rows": [row()]},
                             "eye_detailer": {"lora_rows": []}}}
         face = resolver.resolve(json.dumps(doc), "face_detailer")
-        self.assertEqual(json.loads(face[0]), [row()])
-        self.assertTrue(face[1])
+        self.assertEqual(json.loads(face["result"][0]), [row()])
+        self.assertTrue(face["result"][1])
+        self.assertEqual(face["ui"]["mr_lora_resolved"][0],
+                         {"stage": "face_detailer", "source": "sidecar", "rows": [row()]})
         eye = resolver.resolve(json.dumps(doc), "eye_detailer", json.dumps([row()]))
-        self.assertEqual(json.loads(eye[0]), [])
-        self.assertTrue(eye[1])
+        self.assertEqual(json.loads(eye["result"][0]), [])
+        self.assertTrue(eye["result"][1])
         hand = resolver.resolve(json.dumps(doc), "hand_detailer", json.dumps([row("hands.safetensors")]))
-        self.assertEqual(json.loads(hand[0]), [row("hands.safetensors")])
-        self.assertFalse(hand[1])
+        self.assertEqual(json.loads(hand["result"][0]), [row("hands.safetensors")])
+        self.assertFalse(hand["result"][1])
         with self.assertRaisesRegex(ValueError, "Missing sidecar"):
             resolver.resolve("{}", "face_detailer", missing_policy="error")
         self.assertFalse(resolver.OUTPUT_NODE)
@@ -46,17 +48,18 @@ class SidecarLoRATests(unittest.TestCase):
         manual = resolver.resolve(stage="face_detailer", fallback_rows=fallback)
         sidecar = resolver.resolve(doc, "face_detailer", fallback)
         forced = resolver.resolve(doc, "face_detailer", fallback, "force fallback")
-        self.assertEqual(manual[0], sidecar[0])
-        self.assertEqual(forced[0], sidecar[0])
-        self.assertFalse(manual[1])
-        self.assertTrue(sidecar[1])
-        self.assertFalse(forced[1])
-        self.assertIn("forced fallback", forced[2])
+        self.assertEqual(manual["result"][0], sidecar["result"][0])
+        self.assertEqual(forced["result"][0], sidecar["result"][0])
+        self.assertFalse(manual["result"][1])
+        self.assertTrue(sidecar["result"][1])
+        self.assertFalse(forced["result"][1])
+        self.assertEqual(forced["ui"]["mr_lora_resolved"][0]["rows"], [row("face.safetensors", 0.65)])
+        self.assertIn("forced fallback", forced["result"][2])
         changed = resolver.resolve({"controls": {"face_detailer": {"lora_rows": []}}},
                                    "face_detailer", fallback, "force fallback")
-        self.assertEqual(changed[0], manual[0])
+        self.assertEqual(changed["result"][0], manual["result"][0])
         self.assertEqual(resolver.resolve("not JSON", "face_detailer", fallback,
-                                         "force fallback")[0], manual[0])
+                                         "force fallback")["result"][0], manual["result"][0])
         self.assertIn("sidecar_json", resolver.INPUT_TYPES()["optional"])
 
     def test_invalid_and_canonical_stack(self):
@@ -68,7 +71,7 @@ class SidecarLoRATests(unittest.TestCase):
         first = resolver.resolve({"controls": {"face_detailer": {"lora_rows": [row()]}}}, "face_detailer")
         second = resolver.resolve({"tags": ["mouth-closed"], "controls": {
             "face_detailer": {"lora_rows": [row()]}}}, "face_detailer")
-        self.assertEqual(first[0], second[0])
+        self.assertEqual(first["result"][0], second["result"][0])
 
     def test_no_active_rows_do_not_import_or_load_weights(self):
         model, clip = object(), object()
