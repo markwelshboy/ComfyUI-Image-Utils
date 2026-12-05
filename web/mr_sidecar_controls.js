@@ -102,13 +102,33 @@ function mountPanel(node){
       }
       const p=last.find(x=>x.id===r.id);
       const status=el("small",p?String(p.value)+" · "+p.source:"not run");status.style.color="#a6c8df";status.title="Last resolved value";
-      line.append(label,input,status,btn("⚙",()=>settings(node,i,render)));root.append(line);
+      const edit=el("div");edit.style.cssText="display:flex;flex-direction:column;gap:3px";edit.append(input);
+      if(["FLOAT","INT"].includes(r.type)){
+        const slider=el("input");slider.type="range";slider.min=input.min;slider.max=input.max;slider.step=input.step;slider.value=input.value;
+        slider.style.width="100%";
+        slider.oninput=()=>{input.value=slider.value;input.onchange();};
+        input.addEventListener("change",()=>slider.value=input.value);
+        edit.append(slider);
+      }
+      const toggle=el("input");toggle.type="checkbox";toggle.checked=r.override_enabled;toggle.title="Enable local override";
+      toggle.disabled=mode!=="local overrides";
+      toggle.onchange=()=>{if(toggle.checked&&!r.override_enabled)r.override=p?.value??r.default;r.override_enabled=toggle.checked;write(node,rows);render();};
+      const gear=el("div");gear.append(toggle,btn("⚙",()=>settings(node,i,render)));
+      line.append(label,edit,status,gear);root.append(line);
     });
     const add=btn("+ Add control",()=>settings(node,rows.length,render));add.disabled=rows.length>=LIMIT;root.append(add);
-    root.append(btn("Copy effective controls JSON",async()=>{await navigator.clipboard.writeText(JSON.stringify(Object.fromEntries(last.map(p=>[p.path,p.value])),null,2));}));
+    root.append(btn("Copy effective controls JSON",async()=>{
+      const out={};
+      for(const p of last){
+        const keys=p.path.split(".");
+        if(keys.some(k=>!k||["__proto__","prototype","constructor"].includes(k))||p.path.includes("["))continue;
+        let target=out;for(const k of keys.slice(0,-1))target=target[k]??={};target[keys.at(-1)]=p.value;
+      }
+      await navigator.clipboard.writeText(JSON.stringify(out,null,2));
+    }));
     changed(node);
   }
-  const h=()=>Math.min(750,Math.max(80,read(node).length*38+65));
+  const h=()=>{try{return Math.min(750,Math.max(80,read(node).length*65+65));}catch{return 100;}};
   const ui=node.addDOMWidget("mr_control_panel","MR_CONTROL_PANEL",root,{serialize:false,getMinHeight:h,getMaxHeight:h});
   if(ui)ui.serialize=false;
   return {render,executed(message){last=Array.isArray(message?.mr_controls)?message.mr_controls:[];render();}};
@@ -149,6 +169,7 @@ app.registerExtension({
         this.__mrDevelopment=panel?mountPanel(this):mountPrompt(this);
         if(panel)sync(this,read(this));
         this.__mrDevelopment.render();
+        if(panel){const mode=widget(this,"mode");if(mode){const cb=mode.callback;mode.callback=(...args)=>{cb?.apply(mode,args);this.__mrDevelopment.render();};}}
       }catch(e){console.warn("[Image Utils] Sidecar development UI",e);}
       return result;
     };
