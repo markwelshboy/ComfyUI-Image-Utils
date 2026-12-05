@@ -66,17 +66,25 @@ function addStackPreview(node) {
     name:"mr_lora_preview",type:"mr_lora_preview",value:null,serialize:false,
     options:{serialize:false},
     computeSize(width){return [width,previewLines(node).length*17+14];},
-    draw(ctx,n,width,y,height){
+    draw(ctx,n,width,y){
       const lines=previewLines(n);
+      // LiteGraph can pass the standard single-row widget height to draw(),
+      // even when computeSize reserves a larger custom widget area.
+      const height=lines.length*17+14;
       ctx.save();
       ctx.beginPath();ctx.rect(10,y,width-20,height);ctx.clip();
       ctx.fillStyle="#20262c";ctx.fillRect(10,y,width-20,height);
-      ctx.font="12px sans-serif";ctx.textAlign="left";ctx.textBaseline="middle";
+      ctx.font="12px sans-serif";ctx.textBaseline="middle";
       lines.forEach((line,i)=>{
-        ctx.fillStyle=line.startsWith("Configured fallback")||line.startsWith("Last resolved")?"#a6c8df":"#dedede";
-        let text=line;
-        while(text.length>1&&ctx.measureText(text).width>width-34)text=text.slice(0,-2)+"…";
-        ctx.fillText(text,17,y+12+i*17);
+        const heading=line.startsWith("Configured fallback")||line.startsWith("Last resolved");
+        ctx.fillStyle=heading?"#a6c8df":"#dedede";
+        const divider=heading?-1:line.lastIndexOf("  ·  ");
+        const strength=divider<0?"":line.slice(divider+5);
+        let text=divider<0?line:line.slice(0,divider);
+        const available=Math.max(0,width-34-(strength?ctx.measureText(strength).width+12:0));
+        while(text.length>1&&ctx.measureText(text).width>available)text=text.slice(0,-2)+"…";
+        ctx.textAlign="left";ctx.fillText(text,17,y+12+i*17);
+        if(strength){ctx.textAlign="right";ctx.fillText(strength,width-17,y+12+i*17);}
       });
       ctx.restore();
     }
