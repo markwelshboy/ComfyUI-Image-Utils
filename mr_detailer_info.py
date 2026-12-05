@@ -86,7 +86,7 @@ def _region_info(lc, masks, region, box, settings):
     }
 
 
-def _instrument_run(lc, original_run, report):
+def _instrument_run(lc, original_run, report, adaptive=None):
     def run(image, masks_per_frame, settings):
         report["image_size"] = [int(image.shape[2]), int(image.shape[1])]
         report["batch_frames"] = int(image.shape[0])
@@ -94,6 +94,9 @@ def _instrument_run(lc, original_run, report):
                               ("res", "grow", "feather", "padding", "denoise", "blend",
                                "tone_match", "cfg", "seed", "steps", "sampler_name", "scheduler")
                               if k in settings}
+        if adaptive is not None:
+            from .mr_adaptive_geometry import run_adaptive
+            return run_adaptive(lc, image, masks_per_frame, settings, adaptive, report)
         frame = -1
         def regions(masks, grow, feather, padding, w, h):
             nonlocal frame
@@ -120,7 +123,7 @@ def _instrument_run(lc, original_run, report):
     return run
 
 
-def instrumented_method(instance, report):
+def instrumented_method(instance, report, adaptive=None):
     """Return a bound, privately instrumented detection method if compatible.
 
     Smart calls _run directly; Character calls I._run on its lc_inpaint module.
@@ -139,13 +142,13 @@ def instrumented_method(instance, report):
         g = function.__globals__
         if name == "_smart" and "_run" in function.__code__.co_names and callable(g.get("_run")):
             lc = types.SimpleNamespace(**g)
-            overrides = {"_run": _instrument_run(lc, lc._run, report)}
+            overrides = {"_run": _instrument_run(lc, lc._run, report, adaptive)}
         elif name == "_one" and "I" in function.__code__.co_names and "_run" in function.__code__.co_names:
             lc = g.get("I")
             if lc is None or not hasattr(lc, "_run"):
                 continue
             proxy = types.SimpleNamespace(**vars(lc))
-            proxy._run = _instrument_run(lc, lc._run, report)
+            proxy._run = _instrument_run(lc, lc._run, report, adaptive)
             overrides = {"I": proxy}
         else:
             continue
@@ -154,20 +157,31 @@ def instrumented_method(instance, report):
             continue
         if not all(callable(getattr(lc, n, None)) for n in ("_regions", "_box", "_target")):
             continue
+        if adaptive is not None:
+            from .mr_adaptive_geometry import compatible
+            if not compatible(lc):
+                continue
         return name, types.MethodType(_clone(function, **overrides), instance)
     return None
 
 
-def run_with_info(instance, kwargs):
+def run_with_info(instance, kwargs, adaptive=None):
     report = {"schema": 1, "state": "executed", "detailer": type(instance).__name__,
               "detection_prompt": str(kwargs.get("prompt", "")), "frames": [], "warnings": [],
               "regions_processed": None}
+    if adaptive is not None:
+        from .mr_adaptive_config import active
+        report["policy"] = adaptive
+        if not active(adaptive):
+            adaptive = None
     try:
-        instrumented = instrumented_method(instance, report)
+        instrumented = instrumented_method(instance, report, adaptive)
     except Exception as exc:
         instrumented = None
         report["warnings"].append("Could not attach geometry instrumentation: " + str(exc))
     if instrumented is None:
+        if adaptive is not None:
+            raise RuntimeError("Adaptive detailer requires compatible LC region and redraw hooks; use fixed modes or update LC MaskMaker.")
         report["warnings"].append("LC geometry hooks unavailable for this installed version; original detailer used.")
     else:
         name, method = instrumented
@@ -186,7 +200,7 @@ def run_with_info(instance, kwargs):
         note = response.get("ui", {}).get("lc_inpaint_note", [])
         report["note"] = str(note[0]) if note else ""
     if report["regions_processed"] == 0:
-        report["state"] = "no-regions"
+        report["state"] = "skipped-regions" if any(f["regions"] for f in report["frames"]) else "no-regions"
     elif report["regions_processed"] is None:
         report["state"] = "geometry-unavailable"
     return response, json.dumps(report, ensure_ascii=False, indent=2)
@@ -197,6 +211,9 @@ def format_info(data):
     if data.get("image_size"):
         lines.append("Image: %s × %s" % tuple(data["image_size"]))
     lines.append("Regions processed: " + str(data.get("regions_processed")))
+    if data.get("policy"):
+        p = data["policy"]
+        lines.append(f"Geometry: {p['geometry_mode']} · Upscale: {p['upscale_mode']}")
     if data.get("note"):
         lines.append(data["note"])
     for warning in data.get("warnings", []):
@@ -212,6 +229,13 @@ def format_info(data):
             if "error" in r:
                 lines.append("    Geometry unavailable: " + r["error"])
                 continue
+            if r.get("status") == "skipped":
+                lines.extend(["    Native feature: " + dims(r["native_size"]),
+                              "    Padded crop: " + dims(r["crop_size"]),
+                              "    SKIPPED: " + r["skip_reason"]])
+                continue
+            if r.get("target_occupancy") is not None:
+                lines.append("    Target bbox occupancy: " + percent(r["target_occupancy"]))
             lines.extend([
                 "    Native feature: " + dims(r["native_size"]),
                 "    Padded crop: " + dims(r["crop_size"]),
