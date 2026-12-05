@@ -1,0 +1,266 @@
+"""Instance-local LC geometry instrumentation and removable information viewer.
+
+No global patches or second SAM3 pass. LC still owns detection, region
+construction, sampling, compositing and protection-mask propagation.
+"""
+from __future__ import annotations
+
+import json
+import types
+
+
+def _clone(function, **overrides):
+    """Clone a Python function with private globals, retaining its closure."""
+    globals_ = {**function.__globals__, **overrides}
+    clone = types.FunctionType(function.__code__, globals_, function.__name__,
+                               function.__defaults__, function.__closure__)
+    clone.__kwdefaults__ = function.__kwdefaults__
+    return clone
+
+
+def _size(box):
+    return [int(box[2] - box[0]), int(box[3] - box[1])]
+
+
+def _occupancy(box, crop):
+    if box is None:
+        return None
+    w = max(0, min(box[2], crop[2]) - max(box[0], crop[0]))
+    h = max(0, min(box[3], crop[3]) - max(box[1], crop[1]))
+    cw, ch = _size(crop)
+    return round(w * h / (cw * ch), 6)
+
+
+def _union_box(boxes):
+    if not boxes:
+        return None
+    return [min(b[0] for b in boxes), min(b[1] for b in boxes),
+            max(b[2] for b in boxes), max(b[3] for b in boxes)]
+
+
+def _region_info(lc, masks, region, box, settings):
+    """Measure the actual LC crop, and associate original selected masks by overlap.
+
+    The native feature may be a union of multiple detections. Its bounding box
+    is not necessarily a head box (e.g. eye pairs, hands, or merged masks).
+    """
+    x1, y1, x2, y2 = map(int, box)
+    crop = [x1, y1, x2, y2]
+    cw, ch = _size(crop)
+    grown = region[y1:y2, x1:x2] > .5
+    native_union = None
+    boxes = []
+    for mask in masks:
+        part = mask[y1:y2, x1:x2] > .5
+        if not bool((part & grown).any()):
+            continue
+        native = lc._box(mask)
+        if native is not None:
+            boxes.append(list(map(int, native)))
+            native_union = part if native_union is None else native_union | part
+    native_box = _union_box(boxes)
+    tw, th = map(int, lc._target(cw, ch, settings["res"]))
+    area = cw * ch
+    return {
+        "native_bbox": native_box,
+        "native_size": _size(native_box) if native_box else None,
+        "matched_detections": len(boxes),
+        "native_bbox_occupancy": _occupancy(native_box, crop),
+        "native_mask_occupancy": round(float(native_union.sum()) / area, 6) if native_union is not None else None,
+        "grown_mask_occupancy": round(float(grown.sum()) / area, 6),
+        "grown_bbox": list(map(int, lc._box(region))) if lc._box(region) is not None else None,
+        "crop_bbox": crop,
+        "crop_size": [cw, ch],
+        "diffusion_size": [tw, th],
+        "scale_x": round(tw / cw, 4),
+        "scale_y": round(th / ch, 4),
+        "linear_scale": round((tw * th / area) ** .5, 4),
+        "diffusion_megapixels": round(tw * th / 1_000_000, 4),
+        "requested_resolution": int(settings["res"]),
+        "grow": float(settings["grow"]),
+        "feather": float(settings["feather"]),
+        "padding": int(settings["padding"]),
+        "denoise": float(settings["denoise"]),
+        "blend": float(settings["blend"]),
+        "tone_match": bool(settings.get("tone_match", True)),
+    }
+
+
+def _instrument_run(lc, original_run, report):
+    def run(image, masks_per_frame, settings):
+        report["image_size"] = [int(image.shape[2]), int(image.shape[1])]
+        report["batch_frames"] = int(image.shape[0])
+        report["settings"] = {k: settings[k] for k in
+                              ("res", "grow", "feather", "padding", "denoise", "blend",
+                               "tone_match", "cfg", "seed", "steps", "sampler_name", "scheduler")
+                              if k in settings}
+        frame = -1
+        def regions(masks, grow, feather, padding, w, h):
+            nonlocal frame
+            frame += 1
+            actual = lc._regions(masks, grow, feather, padding, w, h)
+            try:
+                detected = [lc._box(m) for m in masks]
+                entry = {"frame": frame, "detected_boxes": [list(map(int, b)) for b in detected if b is not None],
+                         "regions": []}
+                report["frames"].append(entry)
+                for region, box in actual:
+                    try:
+                        entry["regions"].append(_region_info(lc, masks, region, box, settings))
+                    except Exception as exc:
+                        entry["regions"].append({"crop_bbox": list(map(int, box)), "error": str(exc)})
+            except Exception as exc:
+                report["warnings"].append("Geometry measurement failed: " + str(exc))
+            return actual
+        # Keep LC's sampling loop exactly intact. Only the private copy of
+        # its region-builder reference is intercepted.
+        out = _clone(original_run, _regions=regions)(image, masks_per_frame, settings)
+        report["regions_processed"] = int(out[2])
+        return out
+    return run
+
+
+def instrumented_method(instance, report):
+    """Return a bound, privately instrumented detection method if compatible.
+
+    Smart calls _run directly; Character calls I._run on its lc_inpaint module.
+    Neither LC's module nor another instance is ever modified.
+    """
+    run_names = getattr(getattr(instance.run, "__func__", None), "__code__", None)
+    if run_names is None:
+        return None
+    for name in ("_smart", "_one"):
+        if name not in run_names.co_names:
+            continue
+        method = getattr(instance, name, None)
+        if not isinstance(method, types.MethodType):
+            continue
+        function = method.__func__
+        g = function.__globals__
+        if name == "_smart" and "_run" in function.__code__.co_names and callable(g.get("_run")):
+            lc = types.SimpleNamespace(**g)
+            overrides = {"_run": _instrument_run(lc, lc._run, report)}
+        elif name == "_one" and "I" in function.__code__.co_names and "_run" in function.__code__.co_names:
+            lc = g.get("I")
+            if lc is None or not hasattr(lc, "_run"):
+                continue
+            proxy = types.SimpleNamespace(**vars(lc))
+            proxy._run = _instrument_run(lc, lc._run, report)
+            overrides = {"I": proxy}
+        else:
+            continue
+        run = getattr(lc, "_run", None)
+        if not isinstance(run, types.FunctionType) or "_regions" not in run.__code__.co_names:
+            continue
+        if not all(callable(getattr(lc, n, None)) for n in ("_regions", "_box", "_target")):
+            continue
+        return name, types.MethodType(_clone(function, **overrides), instance)
+    return None
+
+
+def run_with_info(instance, kwargs):
+    report = {"schema": 1, "state": "executed", "detailer": type(instance).__name__,
+              "detection_prompt": str(kwargs.get("prompt", "")), "frames": [], "warnings": [],
+              "regions_processed": None}
+    try:
+        instrumented = instrumented_method(instance, report)
+    except Exception as exc:
+        instrumented = None
+        report["warnings"].append("Could not attach geometry instrumentation: " + str(exc))
+    if instrumented is None:
+        report["warnings"].append("LC geometry hooks unavailable for this installed version; original detailer used.")
+    else:
+        name, method = instrumented
+        had_local = name in vars(instance)
+        previous = vars(instance).get(name)
+        setattr(instance, name, method)
+    try:
+        response = instance.run(**kwargs)
+    finally:
+        if instrumented is not None:
+            if had_local:
+                setattr(instance, name, previous)
+            else:
+                delattr(instance, name)
+    if isinstance(response, dict):
+        note = response.get("ui", {}).get("lc_inpaint_note", [])
+        report["note"] = str(note[0]) if note else ""
+    if report["regions_processed"] == 0:
+        report["state"] = "no-regions"
+    elif report["regions_processed"] is None:
+        report["state"] = "geometry-unavailable"
+    return response, json.dumps(report, ensure_ascii=False, indent=2)
+
+
+def format_info(data):
+    lines = [str(data.get("detailer", "Detailer")) + " · " + str(data.get("state", "unknown"))]
+    if data.get("image_size"):
+        lines.append("Image: %s × %s" % tuple(data["image_size"]))
+    lines.append("Regions processed: " + str(data.get("regions_processed")))
+    if data.get("note"):
+        lines.append(data["note"])
+    for warning in data.get("warnings", []):
+        lines.append("Warning: " + warning)
+    def dims(value):
+        return " × ".join(map(str, value)) if value else "unknown"
+    def percent(value):
+        return f"{value:.1%}" if value is not None else "unknown"
+    for frame in data.get("frames", []):
+        lines.append(f"\nFrame {frame['frame'] + 1} · {len(frame['detected_boxes'])} selected detections")
+        for i, r in enumerate(frame["regions"], 1):
+            lines.append(f"  Region {i}")
+            if "error" in r:
+                lines.append("    Geometry unavailable: " + r["error"])
+                continue
+            lines.extend([
+                "    Native feature: " + dims(r["native_size"]),
+                "    Padded crop: " + dims(r["crop_size"]),
+                "    Bbox / mask occupancy: " + percent(r["native_bbox_occupancy"]) + " / " + percent(r["native_mask_occupancy"]),
+                "    Grown mask occupancy: " + percent(r["grown_mask_occupancy"]),
+                "    Diffusion: " + dims(r["diffusion_size"]) + f" ({r['diffusion_megapixels']:.2f} MP)",
+                f"    Linear upscale: {r['linear_scale']:.2f}× (x {r['scale_x']:.2f}, y {r['scale_y']:.2f})",
+                f"    Requested resolution: {r['requested_resolution']}",
+                f"    Grow / feather / padding: {r['grow']:g} / {r['feather']:g} / {r['padding']}",
+                f"    Denoise / blend: {r['denoise']:g} / {r['blend']:g} · Tone match: {r['tone_match']}",
+            ])
+    return "\n".join(lines)
+
+
+class MRDetailerInfo:
+    """Removable output viewer with an optional lazy bypass."""
+    OUTPUT_NODE = True
+    CATEGORY = "Image Utils / MR Lazy Detailers"
+    FUNCTION = "show"
+    RETURN_TYPES = ()
+    DESCRIPTION = ("Connect info from an MR Lazy Detailer. To preserve lazy bypass, "
+                   "connect the same bypass Boolean as the detailer's lazy switch. "
+                   "The report can be cached; it describes the last computed patch.")
+
+    @classmethod
+    def INPUT_TYPES(cls):
+        return {"required": {"enabled": ("BOOLEAN", {"default": True})},
+                "optional": {"info": ("STRING", {"forceInput": True, "lazy": True}),
+                             "bypass": ("BOOLEAN", {"forceInput": True})},
+                "hidden": {"unique_id": "UNIQUE_ID", "dynprompt": "DYNPROMPT"}}
+
+    def check_lazy_status(self, enabled=True, info=None, bypass=False,
+                          unique_id=None, dynprompt=None):
+        if not enabled or bypass or info is not None:
+            return []
+        if dynprompt is not None and unique_id is not None:
+            if "info" not in dynprompt.get_node(str(unique_id)).get("inputs", {}):
+                return []
+        return ["info"]
+
+    def show(self, enabled=True, info=None, bypass=False, **kwargs):
+        if not enabled or bypass:
+            text, raw = ("Disabled" if not enabled else "Skipped (bypass)"), ""
+        elif info is None:
+            text, raw = "Connect a detailer info output.", ""
+        else:
+            raw = info
+            try:
+                text = format_info(json.loads(info))
+            except (ValueError, TypeError, KeyError, AttributeError):
+                text = "Unrecognized report; see raw JSON."
+        return {"ui": {"mr_detailer_info": [{"text": text, "json": raw}]}, "result": ()}

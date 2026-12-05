@@ -1002,3 +1002,26 @@ an uncached image/stack and verify the stage loader is not executed; then
 enable the stage and vary a strength. ComfyUI owns execution caching; this
 implementation does not introduce a separate model or LoRA weight cache.
 No LC loader title convention or Image Playground API injection is required.
+
+
+### MR Detailer Info (geometry diagnostics)
+
+Both MR Lazy Detailer (pipe) nodes now append a fourth, STRING `info`
+output. Existing pipe, image and mask output indices remain unchanged.
+Connect it to **MR Detailer Info** to inspect the native selected detection
+boxes, actual padded crop, estimated original-feature occupancy, grown mask
+occupancy, LC target dimensions, linear scale and effective sampler settings.
+The viewer supports copying a formatted report or raw versioned JSON.
+
+The viewer is an output node: when enabled, it independently requests its
+connected detailer. Connect its optional `bypass` input to the same Boolean
+used by the detailer's KJ Lazy Switch, or disable/remove the viewer when
+not debugging. The reported geometry may be served from ComfyUI's cache.
+
+Diagnostics reuse LC's actual region-builder output with no additional SAM3
+or diffusion pass, no global patch, and no change to the fixed-resolution
+sampling path. Native mask association is based on overlap with the grown
+region, so a merged region can contain multiple original detections. For an
+unsupported LC implementation the detailer runs unchanged and reports
+geometry unavailable. Adaptive geometry and learned upscaling are not enabled
+by this diagnostic change.
