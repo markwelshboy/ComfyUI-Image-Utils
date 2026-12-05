@@ -1,5 +1,6 @@
 """MR lazy LC detailer compatibility and diagnostic tests (no GPU needed)."""
 import importlib.util
+import json
 import sys
 import tempfile
 import unittest
@@ -76,13 +77,13 @@ class MRTests(unittest.TestCase):
 
     def test_registration_and_non_output_detailers(self):
         reg = self.pack.NODE_CLASS_MAPPINGS
-        self.assertEqual(len(reg), 23)
+        self.assertEqual(len(reg), 24)
         for name in ("ImageUtilsMRLazySmartDetailerPipe",
                      "ImageUtilsMRLazyCharacterDetailerPipe"):
             cls = reg[name]
             self.assertFalse(cls.OUTPUT_NODE)
-            self.assertEqual(cls.RETURN_TYPES, ("LC_PIPE", "IMAGE", "MASK"))
-            self.assertEqual(cls.RETURN_NAMES, ("pipe", "image", "mask"))
+            self.assertEqual(cls.RETURN_TYPES, ("LC_PIPE", "IMAGE", "MASK", "STRING"))
+            self.assertEqual(cls.RETURN_NAMES, ("pipe", "image", "mask", "info"))
             self.assertIn(name, self.pack.NODE_DISPLAY_NAME_MAPPINGS)
         self.assertFalse(self.pack.MRInlineVRAMClear.OUTPUT_NODE)
         self.assertTrue(self.pack.MRConditionalPreviewSink.OUTPUT_NODE)
@@ -103,6 +104,7 @@ class MRTests(unittest.TestCase):
                 pipe = {"_type": "LC_PIPE", "image": "orig", "lc_protect": "mask"}
                 response = instance.run(pipe=pipe, image="src", prompt="eyes")
                 self.assertIs(response["result"][0], pipe)
+                self.assertEqual(json.loads(response["result"][3])["state"], "geometry-unavailable")
                 self.assertEqual(response["ui"]["images"][0]["filename"], "after.png")
                 self.assertEqual(len(response["ui"]["lc_inpaint"]), 2)
                 second = instance.run(pipe=pipe, image="src", prompt="hands")
