@@ -3,6 +3,21 @@ import { app } from "../../scripts/app.js";
 app.registerExtension({
   name: "ImageUtils.MRDetailerInfo",
   async beforeRegisterNodeDef(nodeType, data) {
+    if (["ImageUtilsMRLazySmartDetailerPipe", "ImageUtilsMRLazyCharacterDetailerPipe"].includes(data?.name)) {
+      const configured = nodeType.prototype.onConfigure;
+      nodeType.prototype.onConfigure = function () {
+        const result = configured?.apply(this, arguments);
+        // Older workflows serialized three outputs. Append only, preserving
+        // the original pipe/image/mask link indices and their existing links.
+        if (this.outputs?.length === 3 &&
+            this.outputs.map(o => o.name).join(",") === "pipe,image,mask") {
+          this.addOutput("info", "STRING");
+          this.setDirtyCanvas?.(true, true);
+        }
+        return result;
+      };
+      return;
+    }
     if (data?.name !== "ImageUtilsMRDetailerInfo") return;
     const created = nodeType.prototype.onNodeCreated;
     nodeType.prototype.onNodeCreated = function () {
