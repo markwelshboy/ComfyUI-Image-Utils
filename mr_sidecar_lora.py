@@ -64,7 +64,7 @@ class MRSidecarLoRAStack:
     def INPUT_TYPES(cls):
         return {"required": {
             "stage": ("STRING", {"default": "face_detailer"}),
-            "fallback_rows": ("STRING", {"default": "[]", "multiline": True}),
+            "fallback_rows": ("STRING", {"default": "[]", "multiline": True, "widgetOnly": True}),
             "missing_policy": (["use fallback", "error", "force fallback"],),
         }, "optional": {"sidecar_json": ("STRING", {"forceInput": True})}}
 
