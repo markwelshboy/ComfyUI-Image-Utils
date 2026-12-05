@@ -39,6 +39,15 @@ function make(tag,text) { const el=document.createElement(tag); if(text!==undefi
 function button(label,fn) { const b=make("button",label); b.type="button"; b.addEventListener("click",fn); return b; }
 function find(node) { return node.widgets?.find(w=>w.name==="fallback_rows"); }
 function linked(node) { return !!node.inputs?.some(i=>i.name==="fallback_rows"&&i.link!=null); }
+// A hidden widget must not retain a convertible input socket. Older saved
+// workflows can contain one, including an accidentally connected JSON wire.
+// Remove by name using LiteGraph's API so other link indices remain valid.
+function removeFallbackSocket(node) {
+  for(let i=(node.inputs?.length||0)-1;i>=0;i--){
+    if(node.inputs[i].name!=="fallback_rows")continue;
+    node.removeInput?.(i);
+  }
+}
 function refresh(node) {
   const b=node.__mrLoraButton, w=find(node);
   if(!b||!w)return;
@@ -118,14 +127,24 @@ app.registerExtension({
         const b=this.addWidget("button","Fallback LoRAs",null,()=>openEditor(this),{serialize:false});
         b.serialize=false;this.__mrLoraButton=b;
         // Keep original widget and its value in workflow/API serialization.
-        w.hidden=true;w.type="hidden";w.computeSize=()=>[0,-4];
+        w.hidden=true;w.type="hidden";w.computeSize=()=>[0,0];
+        w.options={...w.options,widgetOnly:true};
+        removeFallbackSocket(this);
         if(w.element?.style)w.element.style.display="none";
         if(w.inputEl?.style)w.inputEl.style.display="none";
         refresh(this);
       }catch(e){console.warn("[Image Utils] LoRA selector unavailable",e);}
       return result;
     };
+    const connections=nodeType.prototype.onConnectionsChange;
+    nodeType.prototype.onConnectionsChange=function(){
+      const result=connections?.apply(this,arguments);
+      // Defer until LiteGraph has finished updating the connection.
+      if(this.inputs?.some(i=>i.name==="fallback_rows"))
+        queueMicrotask(()=>removeFallbackSocket(this));
+      return result;
+    };
     const configure=nodeType.prototype.onConfigure;
-    nodeType.prototype.onConfigure=function(){const result=configure?.apply(this,arguments);refresh(this);return result;};
+    nodeType.prototype.onConfigure=function(){const result=configure?.apply(this,arguments);removeFallbackSocket(this);refresh(this);return result;};
   },
 });
