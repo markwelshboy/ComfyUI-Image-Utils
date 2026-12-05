@@ -48,6 +48,47 @@ function removeFallbackSocket(node) {
     node.removeInput?.(i);
   }
 }
+function stackLines(rows) {
+  const active=rows.filter(r=>r.on&&r.strength!==0);
+  return active.length?active.map(r=>r.lora.split("/").pop()+"  ·  "+r.strength):["No active LoRAs"];
+}
+function previewLines(node) {
+  let lines;
+  try{lines=["Configured fallback",...stackLines(validateRows(find(node).value))];}
+  catch{lines=["Configured fallback: invalid stack"];}
+  const resolved=node.__mrLoraResolved;
+  if(resolved)lines.push("Last resolved · "+resolved.source,...stackLines(resolved.rows));
+  else lines.push("Last resolved · not run yet");
+  return lines;
+}
+function addStackPreview(node) {
+  const widget={
+    name:"mr_lora_preview",type:"mr_lora_preview",value:null,serialize:false,
+    options:{serialize:false},
+    computeSize(width){return [width,previewLines(node).length*17+14];},
+    draw(ctx,n,width,y,height){
+      const lines=previewLines(n);
+      ctx.save();
+      ctx.beginPath();ctx.rect(10,y,width-20,height);ctx.clip();
+      ctx.fillStyle="#20262c";ctx.fillRect(10,y,width-20,height);
+      ctx.font="12px sans-serif";ctx.textAlign="left";ctx.textBaseline="middle";
+      lines.forEach((line,i)=>{
+        ctx.fillStyle=line.startsWith("Configured fallback")||line.startsWith("Last resolved")?"#a6c8df":"#dedede";
+        let text=line;
+        while(text.length>1&&ctx.measureText(text).width>width-34)text=text.slice(0,-2)+"…";
+        ctx.fillText(text,17,y+12+i*17);
+      });
+      ctx.restore();
+    }
+  };
+  node.addCustomWidget?.(widget);
+  node.__mrLoraPreview=widget;
+}
+function resizePreview(node) {
+  if(!node.__mrLoraPreview||!node.computeSize||!node.setSize)return;
+  const size=node.computeSize();
+  if(Array.isArray(size)&&size[1]>0)node.setSize([Math.max(node.size?.[0]||0,size[0]),size[1]]);
+}
 function refresh(node) {
   const b=node.__mrLoraButton, w=find(node);
   if(!b||!w)return;
@@ -55,6 +96,7 @@ function refresh(node) {
     const rows=validateRows(w.value);
     b.name="Fallback LoRAs · "+rows.filter(r=>r.on&&r.strength!==0).length+" active / "+rows.length+" rows";
   } catch { b.name="Fallback LoRAs · invalid JSON"; }
+  resizePreview(node);
   node.setDirtyCanvas?.(true,true);
 }
 function openEditor(node) {
@@ -132,8 +174,19 @@ app.registerExtension({
         removeFallbackSocket(this);
         if(w.element?.style)w.element.style.display="none";
         if(w.inputEl?.style)w.inputEl.style.display="none";
+        addStackPreview(this);
         refresh(this);
       }catch(e){console.warn("[Image Utils] LoRA selector unavailable",e);}
+      return result;
+    };
+    const executed=nodeType.prototype.onExecuted;
+    nodeType.prototype.onExecuted=function(message){
+      const result=executed?.apply(this,arguments);
+      const data=message?.mr_lora_resolved?.[0];
+      if(data&&typeof data.source==="string"&&Array.isArray(data.rows)){
+        try{this.__mrLoraResolved={source:data.source,rows:validateRows(data.rows)};refresh(this);}
+        catch(e){console.warn("[Image Utils] Invalid resolved LoRA preview",e);}
+      }
       return result;
     };
     const connections=nodeType.prototype.onConnectionsChange;
@@ -145,6 +198,6 @@ app.registerExtension({
       return result;
     };
     const configure=nodeType.prototype.onConfigure;
-    nodeType.prototype.onConfigure=function(){const result=configure?.apply(this,arguments);removeFallbackSocket(this);refresh(this);return result;};
+    nodeType.prototype.onConfigure=function(){const result=configure?.apply(this,arguments);removeFallbackSocket(this);this.__mrLoraResolved=null;refresh(this);return result;};
   },
 });
