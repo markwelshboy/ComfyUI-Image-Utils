@@ -729,6 +729,7 @@ NODE_DISPLAY_NAME_MAPPINGS = {
 # ComfyUI finishes loading its custom-node registry, never at import time.
 from .mr_lazy_lc import MRLazySmartDetailerPipe, MRLazyCharacterDetailerPipe
 from .mr_detailer_info import MRDetailerInfo
+from .mr_adaptive_config import MRAdaptiveConfiguration
 from .mr_sidecar_lora import MRSidecarLoRAStack, MRLazyLoRALoader
 from .mr_sidecar_controls import MRSidecarControlPanel, MRSidecarPromptOverride
 from .mr_diagnostics import MRInlineVRAMClear, MRConditionalPreviewSink
@@ -737,6 +738,7 @@ from .mr_protection_restore import MRLoadProtectionIntoPipe
 
 NODE_CLASS_MAPPINGS.update({
     "ImageUtilsMRDetailerInfo": MRDetailerInfo,
+    "ImageUtilsMRAdaptiveConfiguration": MRAdaptiveConfiguration,
     "ImageUtilsMRSidecarControlPanel": MRSidecarControlPanel,
     "ImageUtilsMRSidecarPromptOverride": MRSidecarPromptOverride,
     "ImageUtilsMRSidecarLoRAStack": MRSidecarLoRAStack,
@@ -750,6 +752,7 @@ NODE_CLASS_MAPPINGS.update({
 })
 NODE_DISPLAY_NAME_MAPPINGS.update({
     "ImageUtilsMRDetailerInfo": "MR Detailer Info",
+    "ImageUtilsMRAdaptiveConfiguration": "MR Adaptive Configuration",
     "ImageUtilsMRSidecarControlPanel": "MR Sidecar Control Panel",
     "ImageUtilsMRSidecarPromptOverride": "MR Sidecar Prompt Override",
     "ImageUtilsMRSidecarLoRAStack": "MR Sidecar LoRA Stack",
