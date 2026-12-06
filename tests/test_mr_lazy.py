@@ -48,7 +48,8 @@ class FakeLC:
                 "pipe": ("LC_PIPE",),
                 "prompt": ("STRING", {"default": "face"}),
             },
-            "optional": {"image": ("IMAGE",)},
+            "optional": {"image": ("IMAGE",), "model": ("MODEL",),
+                         "positive": ("CONDITIONING",)},
         }
 
     @classmethod
@@ -112,6 +113,75 @@ class MRTests(unittest.TestCase):
                 self.assertEqual(len(instance._upstream_instance.calls), 2)
             self.assertTrue(FakeLC.OUTPUT_NODE if hasattr(FakeLC, "OUTPUT_NODE") else True)
             self.assertEqual(FakeLC.constructed, 2)
+
+    def test_native_bypass_does_not_construct_or_execute_lc(self):
+        source = np.zeros((2, 24, 32, 3), dtype=np.float32)
+        protection = {"mask": object(), "tag": "existing"}
+        found = {"hits": object(), "tag": "existing"}
+        pipe = {"image": source, "lc_protect": protection, "lc_found": found}
+        fake_torch = SimpleNamespace(float32=np.float32,
+            zeros=lambda shape, dtype, device: np.zeros(shape, dtype=dtype))
+        with mock.patch.dict(sys.modules, {"torch": fake_torch}), mock.patch(
+                self.pack.MRLazySmartDetailerPipe.run.__module__ + "._upstream",
+                side_effect=AssertionError("Bypass must never resolve upstream")):
+            for cls in (self.pack.MRLazySmartDetailerPipe, self.pack.MRLazyCharacterDetailerPipe):
+                node = cls()
+                response = node.run(pipe=pipe, bypass=True, adaptive_config="invalid")
+                out, image, mask, info = response["result"]
+                self.assertIs(out, pipe)
+                self.assertIs(image, source)
+                self.assertIs(out["lc_protect"], protection)
+                self.assertIs(out["lc_found"], found)
+                self.assertEqual(mask.shape, (2, 24, 32))
+                self.assertEqual(mask.dtype, np.float32)
+                self.assertFalse(mask.any())
+                self.assertEqual(json.loads(info)["state"], "bypassed")
+                self.assertEqual(response["ui"]["images"], [])
+                self.assertFalse(hasattr(node, "_upstream_instance"))
+                viewed = self.pack.MRDetailerInfo().show(info=info)
+                self.assertIn("bypassed", viewed["ui"]["mr_detailer_info"][0]["text"])
+
+    def test_native_bypass_explicit_image_wins_without_mutating_pipe(self):
+        old = np.zeros((1, 8, 12, 3), dtype=np.float32)
+        new = np.ones((1, 8, 12, 3), dtype=np.float32)
+        pipe = {"image": old, "lc_protect": {"tag": "old", "mask": object()},
+                "lc_found": {"tag": "old", "hits": {}}, "seed": 17}
+        fake_torch = SimpleNamespace(float32=np.float32,
+            zeros=lambda shape, dtype, device: np.zeros(shape, dtype=dtype))
+        with mock.patch.dict(sys.modules, {"torch": fake_torch}), mock.patch(
+                self.pack.MRLazySmartDetailerPipe.run.__module__ + "._lc_image_tag",
+                return_value="new"):
+            out, image, mask, _ = self.pack.MRLazySmartDetailerPipe().run(
+                pipe=pipe, image=new, bypass=True)["result"]
+        self.assertIs(out["image"], new)
+        self.assertIs(image, new)
+        self.assertIs(pipe["image"], old)
+        self.assertEqual(out["seed"], 17)
+        self.assertNotIn("lc_protect", out)
+        self.assertNotIn("lc_found", out)
+        self.assertIn("lc_protect", pipe)
+
+    def test_native_lazy_overrides_and_toggle(self):
+        registry = SimpleNamespace(NODE_CLASS_MAPPINGS={"LCSmartInpaintPipe": FakeLC})
+        with mock.patch.dict(sys.modules, {"nodes": registry}):
+            cls = self.pack.MRLazySmartDetailerPipe
+            node = cls()
+            inputs = cls.INPUT_TYPES()
+            self.assertTrue(inputs["optional"]["model"][1]["lazy"])
+            self.assertTrue(inputs["optional"]["adaptive_config"][1]["lazy"])
+            self.assertFalse(inputs["optional"]["bypass"][1]["default"])
+            self.assertEqual(FakeLC.INPUT_TYPES()["optional"]["model"], ("MODEL",))
+            prompt = SimpleNamespace(get_node=lambda _: {"inputs": {
+                "model": ["a", 0], "positive": ["b", 0], "adaptive_config": ["c", 0]}})
+            kw = {"mr_unique_id": "1", "mr_dynprompt": prompt}
+            self.assertEqual(node.check_lazy_status(bypass=True, **kw), [])
+            self.assertEqual(node.check_lazy_status(bypass=False, **kw),
+                             ["model", "positive", "adaptive_config"])
+            self.assertEqual(node.check_lazy_status(bypass=False, model="loaded", **kw),
+                             ["positive", "adaptive_config"])
+            result = node.run(pipe={"image": "orig"}, bypass=False, model="loaded")
+            self.assertEqual(node._upstream_instance.calls[-1][2], {"model": "loaded"})
+            self.assertEqual(len(result["result"]), 4)
 
     def test_missing_or_changed_upstream_is_clear_error(self):
         with mock.patch.dict(sys.modules, {
