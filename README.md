@@ -1081,3 +1081,30 @@ explicitly rather than silently changing the requested policy. The Info output
 contains the resolved policy, actual crop, effective grow/feather/padding and
 per-region processing or skip reason. The original redraw kernel still
 handles Lanczos, diffusion, tone match and compositing.
+
+
+### Native MR detailer bypass
+
+Both MR Lazy Detailer (pipe) nodes accept an optional BOOLEAN `bypass`.
+True skips the upstream LC implementation before SAM3 detection, adaptive
+geometry, VAE or diffusion. False or unconnected retains normal detailing.
+Connect the existing KJ bypass Boolean directly to the detailer and use its
+pipe output directly for the next stage; an external KJ switch is no longer
+needed for this branch.
+
+On bypass, the output image is unchanged, the incoming pipe is returned
+unchanged when using its image, the stage MASK is all zeros (one per input
+frame), and info reports `bypassed`. Existing accumulated protection and
+SAM3 cache remain in the pipe. A separately wired image takes precedence;
+the pipe is copied and any protection/detection metadata whose fingerprint
+does not match that image is discarded, not retagged.
+
+Optional model, VAE, conditioning, elements and adaptive configuration sockets
+are lazy and requested only when detailing is selected. Required input
+connections and other independent output roots can still execute, and normal
+ComfyUI graph validation still applies. The detailer itself is still a
+non-output node.
+
+With native bypass, leave MR Detailer Info's bypass unconnected to see the
+actual bypass report. Its optional bypass is still useful with legacy external
+KJ switches or when you do not want to request the report at all.
