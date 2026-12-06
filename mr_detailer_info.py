@@ -256,9 +256,10 @@ class MRDetailerInfo:
     CATEGORY = "Image Utils / MR Lazy Detailers"
     FUNCTION = "show"
     RETURN_TYPES = ()
-    DESCRIPTION = ("Connect info from an MR Lazy Detailer. To preserve lazy bypass, "
-                   "connect the same bypass Boolean as the detailer's lazy switch. "
-                   "The report can be cached; it describes the last computed patch.")
+    DESCRIPTION = ("Connect info from an MR Lazy Detailer. Native detailer bypass returns "
+                   "a skipped report; viewer bypass can remain disconnected. With an external "
+                   "KJ Lazy Switch, connect the same bypass Boolean to this viewer. "
+                   "The report can be cached.")
 
     @classmethod
     def INPUT_TYPES(cls):
