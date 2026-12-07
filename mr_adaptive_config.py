@@ -159,11 +159,18 @@ class MRAdaptiveConfiguration:
         return {"required": {
             "stage": ("STRING", {"default": "face_detailer"}),
             "mode": (["auto", "force fallback", "local overrides"],),
-            "fallback_json": ("STRING", {"default": json.dumps({"geometry_mode":"fixed","upscale_mode":"fixed"}, indent=2), "multiline":True}),
-            "overrides_json": ("STRING", {"default":"{}", "multiline":True}),
-        }, "optional": {"sidecar_json": ("STRING", {"forceInput":True})}}
-    def resolve(self, stage, mode, fallback_json, overrides_json, sidecar_json=None):
+            "fallback_json": ("STRING", {"default": json.dumps({"geometry_mode":"fixed","upscale_mode":"fixed"}, indent=2), "multiline":True, "widgetOnly":True}),
+            "overrides_json": ("STRING", {"default":"{}", "multiline":True, "widgetOnly":True}),
+        }, "optional": {"sidecar_json": ("STRING", {"forceInput":True})},
+                "hidden": {"unique_id": "UNIQUE_ID"}}
+    def resolve(self, stage, mode, fallback_json, overrides_json, sidecar_json=None, unique_id=None):
         path_for(stage, "geometry_mode")
         p, sources = resolve_policy(stage, mode, fallback_json, overrides_json, sidecar_json)
-        summary = json.dumps({"stage":stage, "settings":p, "sources":sources}, indent=2)
-        return json.dumps(p, sort_keys=True), summary
+        report = {"stage": stage, "mode": mode, "node_id": unique_id,
+                  "fallback_received": _object(fallback_json),
+                  "overrides_received": _object(overrides_json) if mode == "local overrides" else None,
+                  "sidecar_considered": mode != "force fallback" and sidecar_json is not None,
+                  "settings": p, "sources": sources}
+        summary = json.dumps(report, indent=2)
+        return {"ui": {"mr_adaptive_config": [report]},
+                "result": (json.dumps(p, sort_keys=True), summary)}
