@@ -62,6 +62,7 @@ def _region_info(lc, masks, region, box, settings):
     tw, th = map(int, lc._target(cw, ch, settings["res"]))
     area = cw * ch
     return {
+        "crop_margins": [native_box[0]-x1,native_box[1]-y1,x2-native_box[2],y2-native_box[3]] if native_box else None,
         "native_bbox": native_box,
         "native_size": _size(native_box) if native_box else None,
         "matched_detections": len(boxes),
@@ -98,9 +99,11 @@ def _instrument_run(lc, original_run, report, adaptive=None):
             from .mr_adaptive_geometry import run_adaptive
             return run_adaptive(lc, image, masks_per_frame, settings, adaptive, report)
         frame = -1
+        pending = {}
         def regions(masks, grow, feather, padding, w, h):
             nonlocal frame
             frame += 1
+            pending.clear()
             actual = lc._regions(masks, grow, feather, padding, w, h)
             try:
                 detected = [lc._box(m) for m in masks]
@@ -109,7 +112,9 @@ def _instrument_run(lc, original_run, report, adaptive=None):
                 report["frames"].append(entry)
                 for region, box in actual:
                     try:
-                        entry["regions"].append(_region_info(lc, masks, region, box, settings))
+                        row = _region_info(lc, masks, region, box, settings)
+                        entry["regions"].append(row)
+                        pending[id(region)] = (masks, row)
                     except Exception as exc:
                         entry["regions"].append({"crop_bbox": list(map(int, box)), "error": str(exc)})
             except Exception as exc:
@@ -117,7 +122,18 @@ def _instrument_run(lc, original_run, report, adaptive=None):
             return actual
         # Keep LC's sampling loop exactly intact. Only the private copy of
         # its region-builder reference is intercepted.
-        out = _clone(original_run, _regions=regions)(image, masks_per_frame, settings)
+        overrides = {"_regions": regions}
+        if report.get("capture_crops") and callable(getattr(lc, "_inpaint_region", None)):
+            from .mr_detailer_crops import capture_before, capture_after
+            def redraw(frame, region, box, settings):
+                masks, row = pending.get(id(region), ([], {}))
+                capture_before(lc, frame, masks, region, box, settings, row, report,
+                               tuple(row["diffusion_size"]) if row.get("diffusion_size") else None)
+                out, soft = lc._inpaint_region(frame, region, box, settings)
+                capture_after(out, box, row, report)
+                return out, soft
+            overrides["_inpaint_region"] = redraw
+        out = _clone(original_run, **overrides)(image, masks_per_frame, settings)
         report["regions_processed"] = int(out[2])
         return out
     return run
@@ -165,10 +181,10 @@ def instrumented_method(instance, report, adaptive=None):
     return None
 
 
-def run_with_info(instance, kwargs, adaptive=None):
+def run_with_info(instance, kwargs, adaptive=None, capture_crops=False):
     report = {"schema": 1, "state": "executed", "detailer": type(instance).__name__,
               "detection_prompt": str(kwargs.get("prompt", "")), "frames": [], "warnings": [],
-              "regions_processed": None}
+              "regions_processed": None, "capture_crops": bool(capture_crops)}
     if adaptive is not None:
         from .mr_adaptive_config import active
         report["policy"] = adaptive
@@ -203,6 +219,10 @@ def run_with_info(instance, kwargs, adaptive=None):
         report["state"] = "skipped-regions" if any(f["regions"] for f in report["frames"]) else "no-regions"
     elif report["regions_processed"] is None:
         report["state"] = "geometry-unavailable"
+    if report["state"] == "skipped-regions":
+        count = sum(len(f["regions"]) for f in report["frames"])
+        report["note"] = f"{count} planned regions skipped; image passed through."
+    report.pop("_preview_directory", None)
     return response, json.dumps(report, ensure_ascii=False, indent=2)
 
 
@@ -229,6 +249,13 @@ def format_info(data):
             if "error" in r:
                 lines.append("    Geometry unavailable: " + r["error"])
                 continue
+            if r.get("crop_margins") is not None:
+                lines.append("    Crop margins L/T/R/B: " + " / ".join(map(str, r["crop_margins"])) + " px")
+            if "repaint_ring" in r:
+                lines.append(f"    Repaint ring: {r['repaint_ring']} px")
+                lines.append("    Feather / repaint mean mask: " + percent(r["feather_mask_occupancy"]) + " / " + percent(r["repaint_mask_occupancy"]))
+            if r.get("preview_warning"):
+                lines.append("    " + r["preview_warning"])
             if r.get("status") == "skipped":
                 lines.extend(["    Native feature: " + dims(r["native_size"]),
                               "    Padded crop: " + dims(r["crop_size"]),
