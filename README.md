@@ -1140,3 +1140,40 @@ detection is handled normally; more than two fall back to normal grouping
 with a warning. This does not identify which person a mask belongs to:
 use it only on images where the two selected eyes belong to the same
 subject. The default `independent` preserves prior behaviour.
+
+
+### Connected-component scaling and crop comparison
+
+For single-subject eye detailing, use the detection prompt `eye` and
+set the adaptive policy to:
+
+```json
+{
+  "region_grouping": "union_selected",
+  "scale_reference": "largest_component"
+}
+```
+
+Adaptive geometry is required. All selected masks in each frame are unioned
+into one shared crop and redraw. Native connected components are measured
+before grow, using 8-connectivity and SciPy (already a ComfyUI dependency).
+The largest component by foreground pixel count supplies its bounding-box
+equivalent size for grow, feather and adaptive upscale. The combined box
+still controls crop occupancy and the overall diffusion area cap still applies.
+No holes are filled and no component is removed by this measurement.
+Relative upscale is unchanged by the scale reference itself.
+
+The default `scale_reference: auto` uses component scaling for
+`union_selected` but preserves the previous behavior for other grouping modes.
+Explicit `combined_bbox` uses the whole region; `largest_component` may
+also be used with adaptive independent or pair-selected grouping.
+Union grouping does not validate subject identity or filter erroneous masks.
+Use it on a single subject only.
+
+The crop inspector now defaults to Before / after when both captures exist.
+The two panes share zoom and scroll position; Fit restores a common fit scale.
+Other mask views remain selectable. Yellow bounding boxes show native components
+when component scaling is active, and cyan identifies the scale reference.
+Comparison uses the actual native crop immediately before and after that
+region's redraw, including tone matching and compositing, not the decoded patch.
+Existing temporary preview size and region limits still apply.
