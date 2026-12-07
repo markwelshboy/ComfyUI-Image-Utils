@@ -238,6 +238,8 @@ def format_info(data):
         lines.append(f"Geometry: {p['geometry_mode']} · Upscale: {p['upscale_mode']}")
         if p.get("region_grouping") == "pair_selected":
             lines.append("Grouping: pair selected detections")
+        elif p.get("region_grouping") == "union_selected":
+            lines.append("Grouping: union selected detections")
     if data.get("note"):
         lines.append(data["note"])
     for warning in data.get("warnings", []):
@@ -255,6 +257,12 @@ def format_info(data):
                 continue
             if r.get("grouping") == "paired":
                 lines.append(f"    Paired region: {r['matched_detections']} detections; scale reference {r['scale_reference_feature_size']:g} px")
+            if r.get("grouping") == "union":
+                lines.append(f"    Union region: {r['matched_detections']} detections")
+            if r.get("scale_reference") == "largest_component":
+                lines.append(f"    Native components: {len(r['components'])} · scale reference {r['scale_reference_feature_size']:g} px")
+                for c in r["components"]:
+                    lines.append("      " + dims(_size(c["bbox"])) + f" ({c['pixels']} mask pixels)")
             if r.get("crop_margins") is not None:
                 lines.append("    Crop margins L/T/R/B: " + " / ".join(map(str, r["crop_margins"])) + " px")
             if "repaint_ring" in r:
