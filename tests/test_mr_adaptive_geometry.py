@@ -70,6 +70,40 @@ class AdaptiveTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             policy({"upscale_factor":True})
 
+    def test_node_resolves_same_fallback_in_both_modes(self):
+        node = pack.MRAdaptiveConfiguration()
+        fallback = json.dumps({"geometry_mode":"adaptive","upscale_mode":"adaptive",
+                               "target_occupancy":.65,"upscale_factor":3})
+        for mode in ("force fallback","auto"):
+            response = node.resolve("face_detailer", mode, fallback, "{}",
+                                    '{"controls":{"face_detailer":{"prompt_override":"test"}}}',
+                                    unique_id="42")
+            config, summary = map(json.loads,response["result"])
+            report = response["ui"]["mr_adaptive_config"][0]
+            self.assertEqual(summary,report)
+            self.assertEqual(config,report["settings"])
+            self.assertEqual(config["geometry_mode"],"adaptive")
+            self.assertEqual(config["upscale_mode"],"adaptive")
+            self.assertEqual(report["sources"]["geometry_mode"],"fallback")
+            self.assertEqual(report["fallback_received"],json.loads(fallback))
+            self.assertEqual(report["mode"],mode)
+            self.assertEqual(report["node_id"],"42")
+        result = node.resolve("face_detailer","auto","{}","{}")
+        report = result["ui"]["mr_adaptive_config"][0]
+        self.assertEqual(report["fallback_received"],{})
+        self.assertEqual(report["settings"]["geometry_mode"],"fixed")
+        self.assertTrue(all(v=="default" for v in report["sources"].values()))
+
+    def test_node_reports_active_override(self):
+        node = pack.MRAdaptiveConfiguration()
+        result = node.resolve("face_detailer","local overrides",
+            '{"upscale_factor":3}', '{"upscale_factor":2.5}',
+            '{"controls":{"face_detailer":{"upscale_factor":4}}}')
+        report = result["ui"]["mr_adaptive_config"][0]
+        self.assertEqual(report["settings"]["upscale_factor"],2.5)
+        self.assertEqual(report["sources"]["upscale_factor"],"override")
+        self.assertEqual(report["overrides_received"],{"upscale_factor":2.5})
+
     def test_padding_and_scale(self):
         p=policy({"geometry_mode":"adaptive","upscale_mode":"relative","target_occupancy":.65,
                   "upscale_factor":4,"max_upscale_factor":3,"min_resolution":256})
