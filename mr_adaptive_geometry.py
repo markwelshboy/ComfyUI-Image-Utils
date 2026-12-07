@@ -14,12 +14,18 @@ def adaptive_regions(lc, masks, settings, p, w, h):
             yield region, box, matched, dict(settings)
         return
     groups = [[m] for m in masks if lc._box(m) is not None]
+    paired = p.get("region_grouping") == "pair_selected" and len(groups) == 2
+    if paired:
+        groups = [groups[0] + groups[1]]
     def prepare(group):
         native = _native_box(lc, group)
         union = group[0]
         for m in group[1:]:
             union = lc.torch.maximum(union, m)
-        grow, feather = mask_parameters(native, settings, p)
+        # Eye spacing must not inflate mask growth or feather. Use the
+        # larger individual detection as the scale reference for a pair.
+        basis = max((lc._box(m) for m in group), key=lambda b: (b[2]-b[0])*(b[3]-b[1])) if paired else native
+        grow, feather = mask_parameters(basis, settings, p)
         items = lc._regions([union], grow, feather, 0, w, h)
         if not items:
             return None
@@ -27,7 +33,8 @@ def adaptive_regions(lc, masks, settings, p, w, h):
         # Negative grow must not crop away the original feature's context.
         support = _union_box([native, support])
         crop, padding = padded_crop(native, support, w, h, p)
-        return region, support, crop, dict(settings, grow=grow, feather=feather, padding=padding)
+        return region, support, crop, dict(settings, grow=grow, feather=feather, padding=padding,
+                                          mr_paired=paired, mr_scale_bbox=list(map(int,basis)))
     # Merge support intersections, not mere context intersections; rebuild
     # the union geometry on each merge using its new native dimensions.
     while True:
@@ -54,15 +61,21 @@ def run_adaptive(lc, image, masks_per_frame, settings, p, report):
         fmask = lc.torch.zeros(h,w)
         entry = {"frame":i,"detected_boxes":[list(map(int,b)) for m in masks if (b:=lc._box(m)) is not None],"regions":[]}
         report["frames"].append(entry)
+        if p.get("region_grouping") == "pair_selected" and len(entry["detected_boxes"]) > 2:
+            report.setdefault("warnings", []).append(f"Frame {i+1}: pair_selected expects two selected detections; using normal region grouping.")
         for region, box, group, effective in adaptive_regions(lc,masks,settings,p,w,h):
             x1,y1,x2,y2 = box
             cw,ch = x2-x1,y2-y1
             native = _native_box(lc,group) or list(map(int,lc._box(region)))
-            target, reason = target_size(cw,ch,native,p,lc.SNAP,settings["res"])
+            basis = effective.get("mr_scale_bbox", native)
+            target, reason = target_size(cw,ch,basis,p,lc.SNAP,settings["res"])
             # Report skipped geometry too, without claiming that diffusion ran.
             diag_lc = SimpleNamespace(_box=lc._box,_target=lambda *_: target or (cw,ch))
             row = _region_info(diag_lc,group,region,box,effective)
             row["native_feature_size"] = round(feature_size(native),2)
+            row["scale_reference_feature_size"] = round(feature_size(basis),2)
+            row["grouping"] = "paired" if effective.get("mr_paired") else "normal"
+            row["individual_native_boxes"] = [list(map(int,lc._box(m))) for m in group if lc._box(m) is not None]
             row["target_occupancy"] = p["target_occupancy"] if p["geometry_mode"] == "adaptive" else None
             row["status"] = "skipped" if reason else "processed"
             if reason:
@@ -72,6 +85,7 @@ def run_adaptive(lc, image, masks_per_frame, settings, p, report):
                 from .mr_detailer_crops import capture_before, capture_after
                 capture_before(lc, frame, group, region, box, effective, row, report, target)
             if reason:
+                row.pop("_preview_prefix", None)
                 continue
             lc.comfy.model_management.throw_exception_if_processing_interrupted()
             # Instance-local clone, using exact aligned dimensions rather than
