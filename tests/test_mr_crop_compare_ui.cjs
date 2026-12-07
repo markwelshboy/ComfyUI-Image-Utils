@@ -1,0 +1,12 @@
+const assert=require("node:assert/strict");
+const fs=require("node:fs"),vm=require("node:vm"),path=require("node:path");
+const source=fs.readFileSync(path.join(__dirname,"../web/mr_detailer_info.js"),"utf8");
+const context=vm.createContext({app:{registerExtension(){}}});
+vm.runInContext(source.replace(/^import .*;\s*$/gm,"")+"\nthis.test={availableViews,comparisonSize};",context);
+const {availableViews,comparisonSize}=context.test;
+const ref={preview_size:[169,85]};
+assert.equal(JSON.stringify(availableViews({original:ref,composited:ref,bbox:ref})),JSON.stringify(["compare","original","composited","bbox"]));
+assert.equal(JSON.stringify(availableViews({original:ref,bbox:ref})),JSON.stringify(["original","bbox"]));
+assert.equal(JSON.stringify(comparisonSize(ref,4)),JSON.stringify([676,340]));
+assert.equal(JSON.stringify(comparisonSize(ref,.5)),JSON.stringify([85,43]));
+console.log("Comparison mode and common zoom regressions passed.");
