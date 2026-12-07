@@ -10,6 +10,7 @@ from .mr_sidecar_controls import path_for
 # explicitly supplied by the policy.
 FIELDS = {
     "geometry_mode": ("fixed", ("fixed", "adaptive")),
+    "region_grouping": ("independent", ("independent", "pair_selected")),
     "target_occupancy": (.65, (.10, .95)),
     "reference_size": (256, (16, 4096)),
     "grow_exponent": (.5, (0, 1)),
@@ -62,6 +63,8 @@ def policy(raw):
                    ("min_upscale_factor", "max_upscale_factor")):
         if result[lo] > result[hi]:
             raise ValueError(f"{lo} must not exceed {hi}")
+    if result["region_grouping"] == "pair_selected" and result["geometry_mode"] != "adaptive":
+        raise ValueError("pair_selected requires adaptive geometry.")
     return result
 
 
