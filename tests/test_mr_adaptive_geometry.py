@@ -149,6 +149,53 @@ class AdaptiveTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             policy({"region_grouping":"pair_selected"})
 
+    def test_component_scaling_invariant_to_detection_packaging(self):
+        lc=SimpleNamespace(_box=box,_regions=regions,_inpaint_region=redraw,SNAP=32,
+            _touch=lambda a,b:a[0]<b[2] and b[0]<a[2] and a[1]<b[3] and b[1]<a[3],
+            torch=SimpleNamespace(maximum=np.maximum,zeros=lambda *s:tensor(np.zeros(s)),
+                cat=lambda xs,axis:np.concatenate(xs,axis),stack=lambda xs,axis:np.stack(xs,axis)),
+            comfy=SimpleNamespace(model_management=SimpleNamespace(throw_exception_if_processing_interrupted=lambda:None)))
+        image=tensor(np.zeros((1,200,300,3)))
+        left=tensor(np.zeros((200,300)));left[70:97,40:78]=1
+        right=tensor(np.zeros((200,300)));right[73:97,170:202]=1
+        overlap=tensor(np.zeros((200,300)));overlap[75:90,45:65]=1
+        union=np.maximum(left,right)
+        settings=dict(res=2048,grow=8,feather=4,padding=0,denoise=.25,blend=1)
+        p=policy(dict(geometry_mode="adaptive",region_grouping="union_selected",
+            reference_size=64,upscale_mode="adaptive",upscale_factor=5,
+            max_upscale_factor=5,small_region_policy="diffusion",target_occupancy=.5))
+        baseline=None
+        for masks in ([union],[left,right],[left,right,overlap,left]):
+            report={"frames":[]}
+            _,protect,done=run_adaptive(lc,image,[masks],settings,p,report)
+            self.assertEqual(done,1)
+            np.testing.assert_array_equal(protect[0],union)
+            self.assertEqual(protect[0,80,125],0)
+            row=report["frames"][0]["regions"][0]
+            self.assertEqual(row["grouping"],"union")
+            self.assertEqual(row["scale_reference"],"largest_component")
+            self.assertEqual(row["scale_reference_bbox"],[40,70,78,97])
+            self.assertEqual(len(row["components"]),2)
+            self.assertAlmostEqual(row["grow"],8*((38*27)**.5/64)**.5)
+            result=[row[k] for k in ("crop_bbox","diffusion_size","grow","feather","components")]
+            if baseline is None:
+                baseline=result
+            else:
+                self.assertEqual(result,baseline)
+        single=list(adaptive_regions(lc,[left],settings,p,300,200))[0][3]
+        self.assertEqual(len(single["mr_components"]),1)
+        self.assertEqual(single["mr_scale_bbox"],[40,70,78,97])
+        self.assertEqual(list(adaptive_regions(lc,[],settings,p,300,200)),[])
+        with self.assertRaises(ValueError):
+            policy({"region_grouping":"union_selected"})
+        with self.assertRaises(ValueError):
+            policy({"scale_reference":"largest_component"})
+        resolved,src=resolve_policy("eye_detailer","auto",
+            {"geometry_mode":"adaptive"}, {},
+            {"controls":{"eye_detailer":{"region_grouping":"union_selected","scale_reference":"largest_component"}}})
+        self.assertEqual(resolved["scale_reference"],"largest_component")
+        self.assertEqual(src["region_grouping"],"sidecar")
+
     def test_adaptive_run_and_skip(self):
         lc=SimpleNamespace(_box=box,_regions=regions,_inpaint_region=redraw,SNAP=16,
             _touch=lambda a,b:a[0]<b[2] and b[0]<a[2] and a[1]<b[3] and b[1]<a[3],
