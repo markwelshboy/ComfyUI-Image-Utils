@@ -108,6 +108,7 @@ class _MRLazyLCPipeAdapter:
             if key in optional:
                 definition = optional[key]
                 optional[key] = (definition[0], {**(definition[1] if len(definition) > 1 else {}), "lazy": True})
+        optional["capture_crops"] = ("BOOLEAN", {"default": False, "tooltip": "Capture bounded crop and mask previews for MR Detailer Info. Debug only."})
         optional["bypass"] = ("BOOLEAN", {"forceInput": True, "default": False,
                               "tooltip": "True skips this detailer and returns the incoming pipe and image."})
         return {**schema, "optional": optional, "hidden": {**schema.get("hidden", {}),
@@ -129,7 +130,7 @@ class _MRLazyLCPipeAdapter:
         validator = getattr(upstream, "VALIDATE_INPUTS", None)
         return validator(sam3_model=sam3_model) if validator else True
 
-    def run(self, bypass=False, mr_unique_id=None, mr_dynprompt=None, **kwargs):
+    def run(self, bypass=False, mr_unique_id=None, mr_dynprompt=None, capture_crops=False, **kwargs):
         if bypass:
             return _bypass_result(kwargs.get("pipe"), kwargs.get("image"), self.ORIGINAL_NODE)
         upstream = _upstream(self.ORIGINAL_NODE)
@@ -137,7 +138,7 @@ class _MRLazyLCPipeAdapter:
             self._upstream_instance = upstream()
             self._upstream_class = upstream
         raw = kwargs.pop("adaptive_config", None)
-        response, info = run_with_info(self._upstream_instance, kwargs, policy(raw) if raw is not None else None)
+        response, info = run_with_info(self._upstream_instance, kwargs, policy(raw) if raw is not None else None, capture_crops=capture_crops)
         if isinstance(response, dict):
             response = {**response, "result": tuple(response["result"]) + (info,)}
         else:
