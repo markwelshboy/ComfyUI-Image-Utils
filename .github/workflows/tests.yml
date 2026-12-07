@@ -25,6 +25,8 @@ jobs:
           node --check web/mr_sidecar_lora.js
           node --check web/mr_sidecar_controls.js
           node --check web/mr_detailer_info.js
+          node --check web/mr_adaptive_config.js
+          node tests/test_mr_adaptive_config_ui.cjs
           node tests/test_mr_sidecar_lora_ui.cjs
       - name: Smart Save compact UI regressions
         run: node tests/test_smart_save_compact_ui.cjs
