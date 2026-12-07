@@ -97,9 +97,12 @@ def capture_before(lc, frame, masks, region, box, settings, row, report, target=
         if local:
             ImageDraw.Draw(outlined).rectangle((local[0],local[1],local[2]-1,local[3]-1),
                                               outline=COLOURS["native"],width=1)
-        for b in row.get("individual_native_boxes", []):
+        for b in ([c["bbox"] for c in row.get("components", [])] or row.get("individual_native_boxes", [])):
             ImageDraw.Draw(outlined).rectangle((b[0]-x1,b[1]-y1,b[2]-x1-1,b[3]-y1-1),
                                               outline=(255,220,80),width=1)
+        if row.get("scale_reference") == "largest_component":
+            b = row["scale_reference_bbox"]
+            ImageDraw.Draw(outlined).rectangle((b[0]-x1,b[1]-y1,b[2]-x1-1,b[3]-y1-1), outline=(80,200,255), width=1)
         save("bbox",outlined)
         save("native",mask_overlay(image,native,COLOURS["native"],local))
         save("grown",mask_overlay(image,grown,COLOURS["grown"]))
