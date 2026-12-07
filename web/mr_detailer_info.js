@@ -5,52 +5,101 @@ const labels = {original:"Original crop", bbox:"Native bounding box", native:"SA
   grown:"Grown mask · amber", feather:"Feathered mask · blue", repaint:"Repaint mask · magenta",
   blend:"Final blend alpha", upscaled:"Lanczos input (before VAE)", composited:"Final composited crop"};
 
+function availableViews(previews) {
+  const keys=Object.keys(previews);
+  return previews.original && previews.composited ? ["compare",...keys] : keys;
+}
+
+function comparisonSize(ref, zoom) {
+  return ref.preview_size.map(n=>Math.round(n*zoom));
+}
+
 function showCrops(report) {
   const regions = (report.frames || []).flatMap(f => f.regions.map((r,i) =>
     ({label:"Frame "+(f.frame+1)+" / region "+(i+1),r}))).filter(x=>Object.keys(x.r.previews||{}).length);
   if (!regions.length) return;
-  const dialog = document.createElement("dialog");
-  dialog.style.cssText="background:#20262c;color:#eee;border:1px solid #667;border-radius:8px;padding:12px;width:min(94vw,1100px);max-height:94vh;overflow:auto";
+  const dialog=document.createElement("dialog");
+  dialog.style.cssText="background:#20262c;color:#eee;border:1px solid #667;border-radius:8px;padding:12px;width:min(94vw,1500px);max-height:94vh;overflow:auto";
   const bar=document.createElement("div");bar.style.cssText="display:flex;gap:8px;flex-wrap:wrap;align-items:center";
   const select=document.createElement("select"), view=document.createElement("select"), close=document.createElement("button");
-  const zoom=document.createElement("input");zoom.type="range";zoom.min="1";zoom.max="12";zoom.step="1";zoom.value="4";
+  const zoom=document.createElement("input");zoom.type="range";zoom.min=".25";zoom.max="12";zoom.step=".25";zoom.value="1";
+  select.setAttribute("aria-label","Region");view.setAttribute("aria-label","Preview view");zoom.setAttribute("aria-label","Shared zoom");
   const zoomText=document.createElement("span");
+  const fit=document.createElement("button");fit.textContent="Fit";
   close.textContent="Close";close.onclick=()=>dialog.close();
   function option(parent,value,label){const o=document.createElement("option");o.value=value;o.textContent=label;parent.append(o);}
   regions.forEach((x,i)=>option(select,String(i),x.label));
   const details=document.createElement("pre");details.style.cssText="white-space:pre-wrap;font:12px monospace";
-  const viewport=document.createElement("div");viewport.style.cssText="overflow:auto;max-height:65vh;background:#111;padding:8px";
-  const img=document.createElement("img");img.style.cssText="display:block;max-width:none;image-rendering:pixelated";
-  viewport.append(img);
+  const grid=document.createElement("div");grid.style.cssText="display:grid;gap:8px;grid-template-columns:minmax(0,1fr)";
+  function panel() {
+    const root=document.createElement("div");root.style.cssText="min-width:0";
+    const label=document.createElement("div");label.style.cssText="font-weight:600;margin:5px 0";
+    const viewport=document.createElement("div");viewport.style.cssText="overflow:auto;height:min(65vh,700px);background:#111";
+    const img=document.createElement("img");img.style.cssText="display:block;max-width:none;image-rendering:pixelated";
+    const error=document.createElement("div");error.style.cssText="padding:8px;color:#fbb";
+    error.hidden=true;error.textContent="Preview unavailable. Re-run the detailer with capture_crops enabled.";
+    img.onerror=()=>{error.hidden=false;};img.onload=()=>{error.hidden=true;};
+    viewport.append(img,error);root.append(label,viewport);grid.append(root);
+    return {root,label,viewport,img,error};
+  }
+  const left=panel(),right=panel();
+  function sync(a,b) {
+    if(right.root.hidden)return;
+    if(b.viewport.scrollLeft!==a.viewport.scrollLeft)b.viewport.scrollLeft=a.viewport.scrollLeft;
+    if(b.viewport.scrollTop!==a.viewport.scrollTop)b.viewport.scrollTop=a.viewport.scrollTop;
+  }
+  left.viewport.onscroll=()=>sync(left,right);right.viewport.onscroll=()=>sync(right,left);
+  function setImage(panel,ref,label,k) {
+    panel.label.textContent=label;panel.img.alt=label;
+    const url=api.apiURL("/view?"+new URLSearchParams({filename:ref.filename,subfolder:ref.subfolder,type:ref.type}));
+    if(panel.img.getAttribute("src")!==url){panel.error.hidden=true;panel.img.src=url;}
+    const [w,h]=comparisonSize(ref,k);
+    panel.img.style.width=w+"px";panel.img.style.height=h+"px";
+  }
+  const current=()=>regions[Number(select.value)].r;
   function draw(){
-    const r=regions[Number(select.value)].r, ref=r.previews[view.value];
+    const r=current(),compare=view.value==="compare",ref=r.previews[compare?"original":view.value];
     if(!ref)return;
-    img.src=api.apiURL("/view?"+new URLSearchParams({filename:ref.filename,subfolder:ref.subfolder,type:ref.type}));
     const k=Number(zoom.value);
-    img.style.width=ref.preview_size[0]*k+"px";img.style.height=ref.preview_size[1]*k+"px";
+    grid.style.gridTemplateColumns=compare?"repeat(2,minmax(0,1fr))":"minmax(0,1fr)";
+    right.root.hidden=!compare;
+    setImage(left,ref,compare?"Before detailing":labels[view.value]||view.value,k);
+    if(compare)setImage(right,r.previews.composited,"After detailing · composited",k);
     zoomText.textContent=k+"× preview";
     const pct=v=>v==null?"n/a":(v*100).toFixed(1)+"%";
+    const num=v=>v==null?"n/a":Number(v).toFixed(2);
     details.textContent="Native: "+(r.native_size||[]).join(" × ")+"   Crop: "+(r.crop_size||[]).join(" × ")+
       "   Diffusion: "+(r.diffusion_size||[]).join(" × ")+"\nMargins L/T/R/B: "+(r.crop_margins||[]).join(" / ")+
-      " px   Grow: "+r.grow+"   Feather: "+r.feather+"   Padding: "+r.padding+"   Ring: "+(r.repaint_ring??"n/a")+
+      " px   Grow: "+num(r.grow)+"   Feather: "+num(r.feather)+"   Padding: "+r.padding+"   Ring: "+(r.repaint_ring??"n/a")+
       " px\nBBox: "+pct(r.native_bbox_occupancy)+"   Native mask: "+pct(r.native_mask_occupancy)+
       "   Grown: "+pct(r.grown_mask_occupancy)+"   Feather mean: "+pct(r.feather_mask_occupancy)+
-      "   Repaint mean: "+pct(r.repaint_mask_occupancy)+(r.skip_reason?"\nSkipped: "+r.skip_reason:"")+
+      "   Repaint mean: "+pct(r.repaint_mask_occupancy)+
+      (r.scale_reference?"\nScale basis: "+r.scale_reference+" · "+num(r.scale_reference_feature_size)+" px":"")+
+      (r.components?.length?" · "+r.components.length+" components (cyan = scale reference)":"")+
+      (r.skip_reason?"\nSkipped: "+r.skip_reason:"")+
       (r.preview_warning?"\n"+r.preview_warning:"")+"\nPreview file: "+ref.preview_size.join(" × ")+" (bounded to 1024 px)";
+    if(compare)sync(left,right);
+  }
+  function fitView(){
+    const compare=view.value==="compare",ref=current().previews[compare?"original":view.value];
+    if(!ref)return;
+    const width=Math.max(1,left.viewport.clientWidth-4),height=Math.max(1,left.viewport.clientHeight-4);
+    zoom.value=String(Math.max(.25,Math.min(12,Math.floor(4*Math.min(width/ref.preview_size[0],height/ref.preview_size[1]))/4)));
+    left.viewport.scrollLeft=left.viewport.scrollTop=0;
+    right.viewport.scrollLeft=right.viewport.scrollTop=0;
+    draw();
   }
   function regionChanged(){
     const previous=view.value;view.replaceChildren();
-    for(const key of Object.keys(regions[Number(select.value)].r.previews))option(view,key,labels[key]||key);
-    if([...view.options].some(o=>o.value===previous))view.value=previous;
-    else if([...view.options].some(o=>o.value==="bbox"))view.value="bbox";
-    const ref=regions[Number(select.value)].r.previews[view.value];
-    zoom.value=String(Math.max(1,Math.min(8,Math.floor(680/Math.max(...ref.preview_size)))));
-    draw();
+    const keys=availableViews(current().previews);
+    for(const key of keys)option(view,key,key==="compare"?"Before / after":labels[key]||key);
+    view.value=keys.includes(previous)?previous:keys.includes("compare")?"compare":keys.includes("bbox")?"bbox":keys[0];
+    draw();fitView();
   }
-  select.onchange=regionChanged;view.onchange=draw;zoom.oninput=draw;
-  bar.append(select,view,zoom,zoomText,close);
+  select.onchange=regionChanged;view.onchange=()=>{draw();fitView();};zoom.oninput=draw;fit.onclick=fitView;
+  bar.append(select,view,zoom,zoomText,fit,close);
   const title=document.createElement("h3");title.textContent="MR Detailer Crop Inspector";
-  dialog.append(title,bar,details,viewport);document.body.append(dialog);
+  dialog.append(title,bar,details,grid);document.body.append(dialog);
   dialog.addEventListener("close",()=>dialog.remove(),{once:true});
   dialog.showModal();regionChanged();
 }
