@@ -117,6 +117,38 @@ class AdaptiveTests(unittest.TestCase):
         self.assertLessEqual(target[1]/300,3)
         self.assertEqual(target_size(40,40,[0,0,20,20],p,16,2048)[0],None)
 
+    def test_paired_eye_masks_remain_disjoint(self):
+        lc=SimpleNamespace(_box=box,_regions=regions,_inpaint_region=redraw,SNAP=32,
+            _touch=lambda a,b:a[0]<b[2] and b[0]<a[2] and a[1]<b[3] and b[1]<a[3],
+            torch=SimpleNamespace(maximum=np.maximum,zeros=lambda *s:tensor(np.zeros(s)),
+                cat=lambda xs,axis:np.concatenate(xs,axis),stack=lambda xs,axis:np.stack(xs,axis)),
+            comfy=SimpleNamespace(model_management=SimpleNamespace(throw_exception_if_processing_interrupted=lambda:None)))
+        image=tensor(np.zeros((1,200,300,3)))
+        left=tensor(np.zeros((200,300)));left[70:97,40:78]=1
+        right=tensor(np.zeros((200,300)));right[73:97,170:202]=1
+        settings=dict(res=2048,grow=2,feather=4,padding=0,denoise=.25,blend=1)
+        p=policy(dict(geometry_mode="adaptive",region_grouping="pair_selected",
+            reference_size=64,upscale_mode="relative",upscale_factor=5,
+            max_upscale_factor=5,small_region_policy="diffusion",target_occupancy=.5))
+        report={"frames":[]}
+        _,protect,done=run_adaptive(lc,image,[[left,right]],settings,p,report)
+        self.assertEqual(done,1)
+        self.assertEqual(protect.sum(),left.sum()+right.sum())
+        self.assertEqual(protect[0,80,125],0)
+        row=report["frames"][0]["regions"][0]
+        self.assertEqual(row["grouping"],"paired")
+        self.assertEqual(row["matched_detections"],2)
+        self.assertEqual(row["native_size"],[162,27])
+        self.assertAlmostEqual(row["scale_reference_feature_size"],(38*27)**.5,places=2)
+        self.assertLessEqual(row["scale_x"],5)
+        self.assertAlmostEqual(row["grow"],2*((38*27)**.5/64)**.5)
+        self.assertEqual(len(list(adaptive_regions(lc,[left,right],settings,dict(p,region_grouping="independent"),300,200))),2)
+        self.assertFalse(list(adaptive_regions(lc,[left],settings,p,300,200))[0][3]["mr_paired"])
+        third=tensor(np.zeros((200,300)));third[160:180,250:280]=1
+        self.assertEqual(len(list(adaptive_regions(lc,[left,right,third],settings,p,300,200))),3)
+        with self.assertRaises(ValueError):
+            policy({"region_grouping":"pair_selected"})
+
     def test_adaptive_run_and_skip(self):
         lc=SimpleNamespace(_box=box,_regions=regions,_inpaint_region=redraw,SNAP=16,
             _touch=lambda a,b:a[0]<b[2] and b[0]<a[2] and a[1]<b[3] and b[1]<a[3],
