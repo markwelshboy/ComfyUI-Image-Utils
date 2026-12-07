@@ -25,6 +25,7 @@ jobs:
           node --check web/mr_sidecar_lora.js
           node --check web/mr_sidecar_controls.js
           node --check web/mr_detailer_info.js
+          node tests/test_mr_crop_compare_ui.cjs
           node --check web/mr_adaptive_config.js
           node tests/test_mr_adaptive_config_ui.cjs
           node tests/test_mr_sidecar_lora_ui.cjs
