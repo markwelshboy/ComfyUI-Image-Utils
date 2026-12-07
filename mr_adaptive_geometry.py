@@ -7,6 +7,30 @@ def _native_box(lc, masks):
     return _union_box([list(map(int,b)) for m in masks if (b := lc._box(m)) is not None])
 
 
+def component_boxes(mask, native):
+    """8-connected native mask components, ordered by foreground pixel area.
+
+    Work only inside the native bbox. Labels are diagnostic geometry only;
+    never fill holes, remove components or change the original masks.
+    """
+    import numpy as np
+    from scipy import ndimage
+    x1,y1,x2,y2 = native
+    part = mask[y1:y2,x1:x2]
+    if hasattr(part, "detach"):
+        part = part.detach().float().cpu().numpy()
+    labels, count = ndimage.label(np.asarray(part) > .5, structure=np.ones((3,3), dtype=bool))
+    areas = np.bincount(labels.ravel(), minlength=count+1)
+    components = []
+    for label, slices in enumerate(ndimage.find_objects(labels), 1):
+        if slices is None:
+            continue
+        y,x = slices
+        components.append({"bbox":[x1+x.start,y1+y.start,x1+x.stop,y1+y.stop],
+                           "pixels":int(areas[label])})
+    return sorted(components,key=lambda c:(-c["pixels"],c["bbox"]))
+
+
 def adaptive_regions(lc, masks, settings, p, w, h):
     if p["geometry_mode"] == "fixed":
         for region, box in lc._regions(masks, settings["grow"], settings["feather"], settings["padding"], w, h):
@@ -15,16 +39,26 @@ def adaptive_regions(lc, masks, settings, p, w, h):
         return
     groups = [[m] for m in masks if lc._box(m) is not None]
     paired = p.get("region_grouping") == "pair_selected" and len(groups) == 2
-    if paired:
+    union_selected = p.get("region_grouping") == "union_selected"
+    if union_selected and groups:
+        groups = [[m for group in groups for m in group]]
+    elif paired:
         groups = [groups[0] + groups[1]]
     def prepare(group):
         native = _native_box(lc, group)
         union = group[0]
         for m in group[1:]:
             union = lc.torch.maximum(union, m)
-        # Eye spacing must not inflate mask growth or feather. Use the
-        # larger individual detection as the scale reference for a pair.
-        basis = max((lc._box(m) for m in group), key=lambda b: (b[2]-b[0])*(b[3]-b[1])) if paired else native
+        mode = p.get("scale_reference", "auto")
+        if mode == "auto":
+            mode = "largest_component" if union_selected else ("largest_detection" if paired else "combined_bbox")
+        components = component_boxes(union,native) if mode == "largest_component" else []
+        if mode == "largest_component":
+            basis = components[0]["bbox"] if components else native
+        elif mode == "largest_detection":
+            basis = max((lc._box(m) for m in group), key=lambda b: (b[2]-b[0])*(b[3]-b[1]))
+        else:
+            basis = native
         grow, feather = mask_parameters(basis, settings, p)
         items = lc._regions([union], grow, feather, 0, w, h)
         if not items:
@@ -34,7 +68,9 @@ def adaptive_regions(lc, masks, settings, p, w, h):
         support = _union_box([native, support])
         crop, padding = padded_crop(native, support, w, h, p)
         return region, support, crop, dict(settings, grow=grow, feather=feather, padding=padding,
-                                          mr_paired=paired, mr_scale_bbox=list(map(int,basis)))
+                                          mr_paired=paired, mr_union_selected=union_selected,
+                                          mr_scale_bbox=list(map(int,basis)), mr_scale_reference=mode,
+                                          mr_components=components)
     # Merge support intersections, not mere context intersections; rebuild
     # the union geometry on each merge using its new native dimensions.
     while True:
@@ -74,7 +110,10 @@ def run_adaptive(lc, image, masks_per_frame, settings, p, report):
             row = _region_info(diag_lc,group,region,box,effective)
             row["native_feature_size"] = round(feature_size(native),2)
             row["scale_reference_feature_size"] = round(feature_size(basis),2)
-            row["grouping"] = "paired" if effective.get("mr_paired") else "normal"
+            row["grouping"] = "union" if effective.get("mr_union_selected") else ("paired" if effective.get("mr_paired") else "normal")
+            row["scale_reference"] = effective.get("mr_scale_reference", "combined_bbox")
+            row["scale_reference_bbox"] = list(map(int,basis))
+            row["components"] = effective.get("mr_components", [])
             row["individual_native_boxes"] = [list(map(int,lc._box(m))) for m in group if lc._box(m) is not None]
             row["target_occupancy"] = p["target_occupancy"] if p["geometry_mode"] == "adaptive" else None
             row["status"] = "skipped" if reason else "processed"
