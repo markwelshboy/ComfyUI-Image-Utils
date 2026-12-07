@@ -1108,3 +1108,35 @@ non-output node.
 With native bypass, leave MR Detailer Info's bypass unconnected to see the
 actual bypass report. Its optional bypass is still useful with legacy external
 KJ switches or when you do not want to request the report at all.
+
+
+### Crop inspector and paired-eye detailing
+
+Enable the optional `capture_crops` Boolean widget on an MR lazy detailer,
+run it, and click **Inspect crops** on its connected MR Detailer Info.
+Choose a frame/region, preview layer and zoom. The report includes actual
+crop margins (left/top/right/bottom), effective grow/feather/padding,
+the LC repaint ring and mean feather/repaint mask values.
+
+Views include the native crop, detection bounding box, original and grown
+masks, feathered compositing mask, repaint mask, blend alpha, reconstructed
+Lanczos input before VAE encoding, and actual final composited crop. The
+mask and Lanczos previews reproduce the installed LC kernel's calculations;
+they do not run another detector, VAE or sampler. Mask occupancies for soft
+masks are mean weights, not binary area. Previews are temporary PNGs,
+limited to 16 regions per execution and 1024 pixels on the longest side.
+Disable capture when not debugging; old preview references can expire
+when ComfyUI clears its temp directory.
+
+For a single-subject eye detailer using detection prompt `eye:2`, set
+`"region_grouping": "pair_selected"` in the adaptive configuration (requires
+`"geometry_mode": "adaptive"`). Exactly two selected masks share one
+crop and sampler invocation. Their masks are unioned without filling the
+bounding rectangle; grow and feather scale from the larger individual
+detection, not the gap between them. Normal LC repaint and compositing
+still apply. Occupancy uses the combined bounding box, including the gap;
+native mask occupancy remains the union of the actual eye masks. One
+detection is handled normally; more than two fall back to normal grouping
+with a warning. This does not identify which person a mask belongs to:
+use it only on images where the two selected eyes belong to the same
+subject. The default `independent` preserves prior behaviour.
