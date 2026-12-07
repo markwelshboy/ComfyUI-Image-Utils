@@ -222,6 +222,8 @@ def run_with_info(instance, kwargs, adaptive=None, capture_crops=False):
     if report["state"] == "skipped-regions":
         count = sum(len(f["regions"]) for f in report["frames"])
         report["note"] = f"{count} planned regions skipped; image passed through."
+        if isinstance(response, dict) and isinstance(response.get("ui"), dict):
+            response = {**response, "ui": {**response["ui"], "lc_inpaint_note": [report["note"]]}}
     report.pop("_preview_directory", None)
     return response, json.dumps(report, ensure_ascii=False, indent=2)
 
@@ -234,6 +236,8 @@ def format_info(data):
     if data.get("policy"):
         p = data["policy"]
         lines.append(f"Geometry: {p['geometry_mode']} · Upscale: {p['upscale_mode']}")
+        if p.get("region_grouping") == "pair_selected":
+            lines.append("Grouping: pair selected detections")
     if data.get("note"):
         lines.append(data["note"])
     for warning in data.get("warnings", []):
@@ -249,6 +253,8 @@ def format_info(data):
             if "error" in r:
                 lines.append("    Geometry unavailable: " + r["error"])
                 continue
+            if r.get("grouping") == "paired":
+                lines.append(f"    Paired region: {r['matched_detections']} detections; scale reference {r['scale_reference_feature_size']:g} px")
             if r.get("crop_margins") is not None:
                 lines.append("    Crop margins L/T/R/B: " + " / ".join(map(str, r["crop_margins"])) + " px")
             if "repaint_ring" in r:
