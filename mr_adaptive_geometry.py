@@ -68,6 +68,9 @@ def run_adaptive(lc, image, masks_per_frame, settings, p, report):
             if reason:
                 row.update(skip_reason=reason,diffusion_size=None,diffusion_megapixels=None,linear_scale=None,scale_x=None,scale_y=None)
             entry["regions"].append(row)
+            if report.get("capture_crops"):
+                from .mr_detailer_crops import capture_before, capture_after
+                capture_before(lc, frame, group, region, box, effective, row, report, target)
             if reason:
                 continue
             lc.comfy.model_management.throw_exception_if_processing_interrupted()
@@ -75,6 +78,8 @@ def run_adaptive(lc, image, masks_per_frame, settings, p, report):
             # recomputing a scalar resolution that might violate the scale cap.
             redraw = _clone(lc._inpaint_region, _target=lambda *_:target)
             frame,soft = redraw(frame,region,box,effective)
+            if report.get("capture_crops"):
+                capture_after(frame, box, row, report)
             fmask = lc.torch.maximum(fmask,soft)
             done += 1
         frames.append(frame)
