@@ -175,7 +175,7 @@ class MRTests(unittest.TestCase):
             self.assertFalse(inputs["optional"]["bypass"][1]["default"])
             self.assertEqual(FakeLC.INPUT_TYPES()["optional"]["model"], ("MODEL",))
             prompt = SimpleNamespace(get_node=lambda _: {"inputs": {
-                "model": ["a", 0], "positive": ["b", 0], "adaptive_config": ["c", 0]}})
+                "model": ["a", 0], "positive": ["b", 0], "adaptive_config": ["c", 0], "selection_mask": ["d", 0]}})
             kw = {"mr_unique_id": "1", "mr_dynprompt": prompt}
             self.assertEqual(node.check_lazy_status(bypass=True, **kw), [])
             self.assertEqual(node.check_lazy_status(bypass=False, **kw),
