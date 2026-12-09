@@ -1177,3 +1177,35 @@ when component scaling is active, and cyan identifies the scale reference.
 Comparison uses the actual native crop immediately before and after that
 region's redraw, including tone matching and compositing, not the decoded patch.
 Existing temporary preview size and region limits still apply.
+
+
+### Restrict detailers with a painted selection mask
+
+Both MR Lazy pipe detailers expose a lazy optional `selection_mask` MASK
+socket, `selection_mode` (include/exclude), `selection_overlap` (0.01–1,
+default 0.5), and `selection_empty_policy` (skip/unrestricted).
+White pixels select an object in include mode or reject it in exclude mode.
+Overlap is measured against each native connected component's foreground
+area, before adaptive grouping, growth and feathering. Accepted components
+retain their entire native shape; crop context and feathering can extend
+outside the selection. This is not a hard compositing boundary.
+A combined detection containing several people can be partially selected
+without modifying cached SAM3 masks. Detection still runs on the full image.
+
+Unconnected means unrestricted. An all-black connected include mask selects
+nothing unless empty policy is unrestricted (useful for optional sidecar
+polygons); empty exclude masks exclude nothing. A single mask broadcasts
+across a batch; otherwise mask and image batch counts must match. Nonempty
+masks are resized only when aspect ratios agree within 1%; cropping or
+reframing still requires an aligned mask. No automatic reading of the pipe's
+generic mask or lc_protect occurs.
+
+Wire a Load Image MASK or a named sidecar polygon extractor MASK into the
+socket. For a manually selected face, use include and draw a generous blob.
+For an optional named focus mask from Image Playground, choose unrestricted
+empty policy if images without a focus mask should detail normally.
+With capture_crops enabled, the inspector includes a full-frame selection
+overview (blue selection, green accepted, red rejected), even if all
+detections are rejected. The report contains per-component overlap and
+acceptance. Unsupported upstream detection hooks fail closed when a mask
+is supplied. Native bypass does not request the selection mask.

@@ -169,16 +169,19 @@ class MRTests(unittest.TestCase):
             inputs = cls.INPUT_TYPES()
             self.assertTrue(inputs["optional"]["model"][1]["lazy"])
             self.assertTrue(inputs["optional"]["adaptive_config"][1]["lazy"])
+            self.assertTrue(inputs["optional"]["selection_mask"][1]["lazy"])
+            with self.assertRaisesRegex(RuntimeError, "refusing unrestricted"):
+                node.run(pipe={"image":"orig"}, selection_mask=np.ones((10,10)))
             self.assertFalse(inputs["optional"]["bypass"][1]["default"])
             self.assertEqual(FakeLC.INPUT_TYPES()["optional"]["model"], ("MODEL",))
             prompt = SimpleNamespace(get_node=lambda _: {"inputs": {
-                "model": ["a", 0], "positive": ["b", 0], "adaptive_config": ["c", 0]}})
+                "model": ["a", 0], "positive": ["b", 0], "adaptive_config": ["c", 0], "selection_mask": ["d", 0]}})
             kw = {"mr_unique_id": "1", "mr_dynprompt": prompt}
             self.assertEqual(node.check_lazy_status(bypass=True, **kw), [])
             self.assertEqual(node.check_lazy_status(bypass=False, **kw),
-                             ["model", "positive", "adaptive_config"])
+                             ["model", "positive", "adaptive_config", "selection_mask"])
             self.assertEqual(node.check_lazy_status(bypass=False, model="loaded", **kw),
-                             ["positive", "adaptive_config"])
+                             ["positive", "adaptive_config", "selection_mask"])
             result = node.run(pipe={"image": "orig"}, bypass=False, model="loaded")
             self.assertEqual(node._upstream_instance.calls[-1][2], {"model": "loaded"})
             self.assertEqual(len(result["result"]), 4)
