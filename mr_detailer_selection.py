@@ -75,7 +75,7 @@ def select_masks(image, masks_per_frame, selection_mask, mode="include",
         summary = dict(frame=i,mode=mode,minimum_overlap=overlap,empty_policy=empty_policy,
                        empty=bool(empty),unrestricted=bool(unrestricted),detections=len(masks),
                        selected_detections=len(accepted),components=rows)
-        if capture and report is not None:
+        if capture and report is not None and i < 16:
             try:
                 from .mr_detailer_crops import rgb_image, mask_overlay, _directory, _save
                 from PIL import ImageDraw
