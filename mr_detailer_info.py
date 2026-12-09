@@ -87,7 +87,7 @@ def _region_info(lc, masks, region, box, settings):
     }
 
 
-def _instrument_run(lc, original_run, report, adaptive=None):
+def _instrument_run(lc, original_run, report, adaptive=None, selection=None):
     def run(image, masks_per_frame, settings):
         report["image_size"] = [int(image.shape[2]), int(image.shape[1])]
         report["batch_frames"] = int(image.shape[0])
@@ -95,6 +95,11 @@ def _instrument_run(lc, original_run, report, adaptive=None):
                               ("res", "grow", "feather", "padding", "denoise", "blend",
                                "tone_match", "cfg", "seed", "steps", "sampler_name", "scheduler")
                               if k in settings}
+        if selection is not None:
+            from .mr_detailer_selection import select_masks
+            masks_per_frame, summaries = select_masks(image, masks_per_frame, **selection,
+                capture=report.get("capture_crops", False), report=report)
+            report["selection_frames"] = summaries
         if adaptive is not None:
             from .mr_adaptive_geometry import run_adaptive
             return run_adaptive(lc, image, masks_per_frame, settings, adaptive, report)
@@ -139,7 +144,7 @@ def _instrument_run(lc, original_run, report, adaptive=None):
     return run
 
 
-def instrumented_method(instance, report, adaptive=None):
+def instrumented_method(instance, report, adaptive=None, selection=None):
     """Return a bound, privately instrumented detection method if compatible.
 
     Smart calls _run directly; Character calls I._run on its lc_inpaint module.
@@ -158,7 +163,7 @@ def instrumented_method(instance, report, adaptive=None):
         g = function.__globals__
         if name == "_smart" and "_run" in function.__code__.co_names and callable(g.get("_run")):
             lc = types.SimpleNamespace(**g)
-            overrides = {"_run": _instrument_run(lc, lc._run, report, adaptive)}
+            overrides = {"_run": _instrument_run(lc, lc._run, report, adaptive, selection)}
         elif name == "_one" and "I" in function.__code__.co_names and "_run" in function.__code__.co_names:
             lc = g.get("I")
             if lc is None or not hasattr(lc, "_run"):
@@ -181,7 +186,8 @@ def instrumented_method(instance, report, adaptive=None):
     return None
 
 
-def run_with_info(instance, kwargs, adaptive=None, capture_crops=False):
+def run_with_info(instance, kwargs, adaptive=None, capture_crops=False, selection_mask=None,
+                  selection_mode="include", selection_overlap=.5, selection_empty_policy="skip"):
     report = {"schema": 1, "state": "executed", "detailer": type(instance).__name__,
               "detection_prompt": str(kwargs.get("prompt", "")), "frames": [], "warnings": [],
               "regions_processed": None, "capture_crops": bool(capture_crops)}
@@ -190,12 +196,16 @@ def run_with_info(instance, kwargs, adaptive=None, capture_crops=False):
         report["policy"] = adaptive
         if not active(adaptive):
             adaptive = None
+    selection = None if selection_mask is None else dict(selection_mask=selection_mask,
+        mode=selection_mode, overlap=selection_overlap, empty_policy=selection_empty_policy)
     try:
-        instrumented = instrumented_method(instance, report, adaptive)
+        instrumented = instrumented_method(instance, report, adaptive, selection)
     except Exception as exc:
         instrumented = None
         report["warnings"].append("Could not attach geometry instrumentation: " + str(exc))
     if instrumented is None:
+        if selection is not None:
+            raise RuntimeError("Selection mask requires compatible LC detection hooks; refusing unrestricted detailing.")
         if adaptive is not None:
             raise RuntimeError("Adaptive detailer requires compatible LC region and redraw hooks; use fixed modes or update LC MaskMaker.")
         report["warnings"].append("LC geometry hooks unavailable for this installed version; original detailer used.")
@@ -224,6 +234,11 @@ def run_with_info(instance, kwargs, adaptive=None, capture_crops=False):
         report["note"] = f"{count} planned regions skipped; image passed through."
         if isinstance(response, dict) and isinstance(response.get("ui"), dict):
             response = {**response, "ui": {**response["ui"], "lc_inpaint_note": [report["note"]]}}
+    if report["regions_processed"] == 0 and any(f["detections"] for f in report.get("selection_frames", [])) and not any(f["selected_detections"] for f in report.get("selection_frames", [])):
+        report["state"] = "selection-rejected"
+        report["note"] = "All detections rejected by selection mask; image passed through."
+        if isinstance(response, dict) and isinstance(response.get("ui"), dict):
+            response = {**response, "ui": {**response["ui"], "lc_inpaint_note": [report["note"]]}}
     report.pop("_preview_directory", None)
     return response, json.dumps(report, ensure_ascii=False, indent=2)
 
@@ -248,6 +263,13 @@ def format_info(data):
         return " × ".join(map(str, value)) if value else "unknown"
     def percent(value):
         return f"{value:.1%}" if value is not None else "unknown"
+    for sel in data.get("selection_frames", []):
+        lines.append(f"\nFrame {sel['frame']+1} selection: {sel['mode']} · overlap {percent(sel['minimum_overlap'])}")
+        lines.append(f"  {sel['selected_detections']} / {sel['detections']} detections retained" + (" · empty mask, unrestricted" if sel["unrestricted"] else " · empty mask" if sel["empty"] else ""))
+        for c in sel["components"]:
+            lines.append(f"  Detection {c['detection']}, component {c['component']}: {percent(c['overlap'])} — " + ("accepted" if c["accepted"] else "rejected"))
+        if sel.get("preview_warning"):
+            lines.append("  " + sel["preview_warning"])
     for frame in data.get("frames", []):
         lines.append(f"\nFrame {frame['frame'] + 1} · {len(frame['detected_boxes'])} selected detections")
         for i, r in enumerate(frame["regions"], 1):
