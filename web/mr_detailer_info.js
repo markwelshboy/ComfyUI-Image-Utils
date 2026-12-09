@@ -1,7 +1,7 @@
 import { app } from "../../scripts/app.js";
 import { api } from "../../scripts/api.js";
 
-const labels = {original:"Original crop", bbox:"Native bounding box", native:"SAM3 mask · green",
+const labels = {selection:"Selection overview · blue ROI / green accepted / red rejected",original:"Original crop", bbox:"Native bounding box", native:"SAM3 mask · green",
   grown:"Grown mask · amber", feather:"Feathered mask · blue", repaint:"Repaint mask · magenta",
   blend:"Final blend alpha", upscaled:"Lanczos input (before VAE)", composited:"Final composited crop"};
 
@@ -17,6 +17,7 @@ function comparisonSize(ref, zoom) {
 function showCrops(report) {
   const regions = (report.frames || []).flatMap(f => f.regions.map((r,i) =>
     ({label:"Frame "+(f.frame+1)+" / region "+(i+1),r}))).filter(x=>Object.keys(x.r.previews||{}).length);
+  for(const f of report.selection_frames||[])if(f.previews?.selection)regions.unshift({label:"Frame "+(f.frame+1)+" / selection overview",r:{...f,selectionOverview:true}});
   if (!regions.length) return;
   const dialog=document.createElement("dialog");
   dialog.style.cssText="background:#20262c;color:#eee;border:1px solid #667;border-radius:8px;padding:12px;width:min(94vw,1500px);max-height:94vh;overflow:auto";
@@ -68,6 +69,10 @@ function showCrops(report) {
     zoomText.textContent=k+"× preview";
     const pct=v=>v==null?"n/a":(v*100).toFixed(1)+"%";
     const num=v=>v==null?"n/a":Number(v).toFixed(2);
+    if(r.selectionOverview){
+      details.textContent="Selection: "+r.mode+" · minimum overlap "+pct(r.minimum_overlap)+" · "+r.selected_detections+" / "+r.detections+" detections retained"+(r.unrestricted?" · empty mask, unrestricted":"")+"\n"+r.components.map(c=>"Detection "+c.detection+" / component "+c.component+": "+pct(c.overlap)+" · "+(c.accepted?"accepted":"rejected")).join("\n");
+      return;
+    }
     details.textContent="Native: "+(r.native_size||[]).join(" × ")+"   Crop: "+(r.crop_size||[]).join(" × ")+
       "   Diffusion: "+(r.diffusion_size||[]).join(" × ")+"\nMargins L/T/R/B: "+(r.crop_margins||[]).join(" / ")+
       " px   Grow: "+num(r.grow)+"   Feather: "+num(r.feather)+"   Padding: "+r.padding+"   Ring: "+(r.repaint_ring??"n/a")+
@@ -165,7 +170,7 @@ app.registerExtension({
       if (w) w.serialize = false;
       this.__mrInfoUpdate = data => {payload = data;raw = false;copy.textContent = "Copy report";
         try{report=JSON.parse(data.json);}catch{report=null;}
-        crops.disabled=!(report?.frames||[]).some(f=>f.regions.some(r=>Object.keys(r.previews||{}).length));
+        crops.disabled=!(report?.frames||[]).some(f=>f.regions.some(r=>Object.keys(r.previews||{}).length)) && !(report?.selection_frames||[]).some(f=>f.previews?.selection);
         crops.title=crops.disabled?"Enable capture_crops on the detailer and execute it":"Inspect captured crops and masks";
         refresh();};
       this.__mrInfoUpdate(payload);
