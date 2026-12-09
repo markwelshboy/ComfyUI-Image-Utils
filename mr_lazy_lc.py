@@ -12,7 +12,7 @@ from .mr_pipe_image_replace import _lc_image_tag
 import json
 
 EXPECTED_RETURNS = ("LC_PIPE", "IMAGE", "MASK")
-LAZY_OVERRIDES = ("model", "vae", "positive", "inpaint_positive", "negative", "elements", "adaptive_config")
+LAZY_OVERRIDES = ("model", "vae", "positive", "inpaint_positive", "negative", "elements", "adaptive_config", "selection_mask")
 
 
 def _bypass_result(pipe, image, name):
@@ -104,6 +104,7 @@ class _MRLazyLCPipeAdapter:
             schema = {"required": {"pipe": ("LC_PIPE",)}, "optional": {"image": ("IMAGE",)}}
         optional = dict(schema.get("optional", {}))
         optional["adaptive_config"] = ("STRING", {"forceInput": True, "tooltip": "Optional MR Adaptive Configuration; unconnected preserves original LC fixed behavior."})
+        optional["selection_mask"] = ("MASK", {"forceInput": True, "tooltip": "White selects detected objects (or excludes them in exclude mode). Unconnected = unrestricted."})
         for key in LAZY_OVERRIDES:
             if key in optional:
                 definition = optional[key]
@@ -111,6 +112,9 @@ class _MRLazyLCPipeAdapter:
         optional["capture_crops"] = ("BOOLEAN", {"default": False, "tooltip": "Capture bounded crop and mask previews for MR Detailer Info. Debug only."})
         optional["bypass"] = ("BOOLEAN", {"forceInput": True, "default": False,
                               "tooltip": "True skips this detailer and returns the incoming pipe and image."})
+        optional["selection_mode"] = (["include", "exclude"], {"default": "include"})
+        optional["selection_overlap"] = ("FLOAT", {"default": .5, "min": .01, "max": 1., "step": .05})
+        optional["selection_empty_policy"] = (["skip", "unrestricted"], {"default": "skip", "tooltip": "Empty include mask selects nothing by default. Unrestricted allows absent sidecar masks to process normally."})
         return {**schema, "optional": optional, "hidden": {**schema.get("hidden", {}),
                 "mr_unique_id": "UNIQUE_ID", "mr_dynprompt": "DYNPROMPT"}}
 
@@ -130,7 +134,8 @@ class _MRLazyLCPipeAdapter:
         validator = getattr(upstream, "VALIDATE_INPUTS", None)
         return validator(sam3_model=sam3_model) if validator else True
 
-    def run(self, bypass=False, mr_unique_id=None, mr_dynprompt=None, capture_crops=False, **kwargs):
+    def run(self, bypass=False, mr_unique_id=None, mr_dynprompt=None, capture_crops=False, selection_mask=None,
+            selection_mode="include", selection_overlap=.5, selection_empty_policy="skip", **kwargs):
         if bypass:
             return _bypass_result(kwargs.get("pipe"), kwargs.get("image"), self.ORIGINAL_NODE)
         upstream = _upstream(self.ORIGINAL_NODE)
@@ -138,7 +143,9 @@ class _MRLazyLCPipeAdapter:
             self._upstream_instance = upstream()
             self._upstream_class = upstream
         raw = kwargs.pop("adaptive_config", None)
-        response, info = run_with_info(self._upstream_instance, kwargs, policy(raw) if raw is not None else None, capture_crops=capture_crops)
+        response, info = run_with_info(self._upstream_instance, kwargs, policy(raw) if raw is not None else None, capture_crops=capture_crops,
+            selection_mask=selection_mask, selection_mode=selection_mode,
+            selection_overlap=selection_overlap, selection_empty_policy=selection_empty_policy)
         if isinstance(response, dict):
             response = {**response, "result": tuple(response["result"]) + (info,)}
         else:
